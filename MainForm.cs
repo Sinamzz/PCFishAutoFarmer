@@ -59,6 +59,7 @@ public sealed class MainForm : Form
 
     private List<FishRow> _allRows = new();
     private bool _initializing = true;
+    private readonly ToolTip _tips = new();
 
     private Label _lblTitle = null!;
     private Button _btnStart = null!, _btnStop = null!, _btnRunNow = null!, _btnFetch = null!;
@@ -150,9 +151,13 @@ public sealed class MainForm : Form
         };
         _btnStart = MakeHeaderButton("Start Auto", Color.FromArgb(46, 160, 67));
         _btnStop = MakeHeaderButton("Stop", Color.FromArgb(190, 60, 60));
-        _btnRunNow = MakeHeaderButton("Run Now", Color.FromArgb(49, 110, 190));
+        _btnRunNow = MakeHeaderButton("Skip Wait && Run", Color.FromArgb(49, 110, 190));
         _btnFetch = MakeHeaderButton("Fetch Steam Prices", Color.FromArgb(120, 88, 180));
         buttons.Controls.AddRange(new Control[] { _btnStart, _btnStop, _btnRunNow, _btnFetch });
+        _tips.SetToolTip(_btnRunNow, "Ignore the current interval wait: start the next cycle right now, then wait a fresh random interval afterwards.");
+        _tips.SetToolTip(_btnStart, "Start the auto scheduler.");
+        _tips.SetToolTip(_btnStop, "Stop the auto scheduler after cancelling any active wait.");
+        _tips.SetToolTip(_btnFetch, "Fetch fresh USD prices for the whole PC FISH market and refresh price locks.");
         header.Controls.Add(buttons);
         header.Controls.Add(_lblTitle);
 
@@ -475,8 +480,10 @@ public sealed class MainForm : Form
         _chkProtectS2 = new CheckBox { Text = "Protect S2 recipe fish", Checked = _settings.ProtectSeason2Recipes, AutoSize = true, Location = new Point(196, y) };
         _chkProtectS3 = new CheckBox { Text = "Protect S3 (current) recipe fish", Checked = _settings.ProtectSeason3Recipes, AutoSize = true, Location = new Point(376, y) };
         panel.Controls.AddRange(new Control[] { _chkProtectS1, _chkProtectS2, _chkProtectS3 }); y += 28;
-        _chkDryRun = new CheckBox { Text = "Dry-Run (log planned actions only; do not send BREED/MERGE to game)", Checked = _settings.DryRun, AutoSize = true, ForeColor = Color.FromArgb(150, 70, 0), Location = new Point(16, y) };
-        panel.Controls.Add(_chkDryRun); y += 38;
+        _chkDryRun = new CheckBox { Text = "Dry-Run (build a plan, show the Dry-Run Plan Review window each cycle, never send BREED/MERGE)", Checked = _settings.DryRun, AutoSize = true, ForeColor = Color.FromArgb(150, 70, 0), Location = new Point(16, y) };
+        panel.Controls.Add(_chkDryRun);
+        _tips.SetToolTip(_chkDryRun, "When enabled, each cycle shows a review window with the planned breeds and merges. Approving or rejecting only continues to the next cycle; no game commands are sent.");
+        y += 38;
 
         var section2 = new Label { Text = "Scheduling & Safety", Font = new Font("Segoe UI", 10f, FontStyle.Bold), ForeColor = Color.FromArgb(24, 38, 62), Location = new Point(16, y), AutoSize = true };
         panel.Controls.Add(section2); y += 28;
@@ -595,6 +602,7 @@ public sealed class MainForm : Form
         _cmbFilter.SelectedIndexChanged += (_, _) => ApplyInventoryFilter();
 
         Logger.LineWritten += OnLogLine;
+        _engine.PlanApprovalRequested += ShowPlanReviewAsync;
         _engine.DataChanged += () => UiThread(RefreshAllData);
         _engine.StatusChanged += () => UiThread(UpdateDashboard);
         _engine.AutoRunningChanged += _ => UiThread(UpdateDashboard);
@@ -602,6 +610,41 @@ public sealed class MainForm : Form
 
         _uiTimer.Tick += (_, _) => UpdateDashboard();
         _uiTimer.Start();
+    }
+
+    private Task<bool> ShowPlanReviewAsync(DryRunPlan plan, CancellationToken ct)
+    {
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (IsDisposed || !IsHandleCreated)
+        {
+            Logger.Write("DRY-RUN REVIEW: main window is not available -> treating plan as rejected.");
+            tcs.TrySetResult(false);
+            return tcs.Task;
+        }
+        void ShowDialogOnUi()
+        {
+            try
+            {
+                using var dlg = new PlanReviewDialog(plan, ct);
+                var result = dlg.ShowDialog(this);
+                tcs.TrySetResult(result == DialogResult.OK);
+            }
+            catch (Exception ex)
+            {
+                Logger.Write("DRY-RUN REVIEW: could not show review window: " + ex.Message);
+                tcs.TrySetResult(false);
+            }
+        }
+        try
+        {
+            BeginInvoke(new Action(ShowDialogOnUi));
+        }
+        catch (Exception ex)
+        {
+            Logger.Write("DRY-RUN REVIEW: could not open review window: " + ex.Message);
+            tcs.TrySetResult(false);
+        }
+        return tcs.Task;
     }
 
     private async Task RunManualPriceFetchAsync()
@@ -932,7 +975,7 @@ public sealed class MainForm : Form
         {
             var remain = _engine.NextRunAt.Value - DateTime.Now;
             if (remain < TimeSpan.Zero) remain = TimeSpan.Zero;
-            _lblNextRun.Text = $"{_engine.NextRunAt:yyyy-MM-dd HH:mm:ss} (in {remain:mm\\:ss}) | random interval {_settings.MinDelayMinutes}-{_settings.MaxDelayMinutes} min";
+            _lblNextRun.Text = $"{_engine.NextRunAt:yyyy-MM-dd HH:mm:ss} (in {remain:mm\\:ss}) | random interval {_settings.MinDelayMinutes}-{_settings.MaxDelayMinutes} min | click 'Skip Wait & Run' to start now";
             _stripNext.Text = $"Next run: {_engine.NextRunAt:HH:mm:ss} (in {remain:mm\\:ss})";
         }
         else
@@ -943,7 +986,7 @@ public sealed class MainForm : Form
         _lblHearts.Text = _engine.LastCharge >= 0 ? $"{_engine.LastCharge} / 5 hearts" + (_engine.LastState?.secToHeart > 0 ? $" (next heart ~{_engine.LastState.secToHeart}s)" : "") : "—";
         _lblPrice.Text = _engine.LastPriceFetchMessage;
         _lblLastCycle.Text = $"Cycle #{_engine.CycleNumber}: breeds={_engine.LastCycleBreeds}, merges={_engine.LastCycleMerges}, status={(_engine.CycleInProgress ? "running" : "completed")}";
-        _lblDryRun.Text = _settings.DryRun ? "DRY-RUN ENABLED — no real BREED/MERGE commands are sent." : "LIVE — real BREED/MERGE commands enabled by rules.";
+        _lblDryRun.Text = _settings.DryRun ? "DRY-RUN ENABLED — plan review window opens each cycle; no real BREED/MERGE commands are sent." : "LIVE — real BREED/MERGE commands enabled by rules.";
 
         _btnStart.Enabled = !_engine.AutoRunning;
         _btnStop.Enabled = _engine.AutoRunning;

@@ -34,6 +34,7 @@ public sealed class AutomationEngine : IDisposable
     private DateTime? _lastPriceFetchAttemptAt;
     private bool _isPriceFetching;
     private bool _disposed;
+    private DryRunPlan? _currentPlan;
 
     public AppSettings Settings => _settings;
     public ProtectionService Protection { get; }
@@ -57,6 +58,9 @@ public sealed class AutomationEngine : IDisposable
     public event Action? DataChanged;
     public event Action? StatusChanged;
     public event Action<bool>? AutoRunningChanged;
+    public event Func<DryRunPlan, CancellationToken, Task<bool>>? PlanApprovalRequested;
+
+    public DryRunPlan? CurrentPlan => _currentPlan;
 
     public AutomationEngine(AppSettings settings, ProtectionService protection)
     {
@@ -174,11 +178,11 @@ public sealed class AutomationEngine : IDisposable
         if (_autoRunning)
         {
             try { if (_wakeSignal.CurrentCount == 0) _wakeSignal.Release(); } catch { }
-            Logger.Write("RUN NOW: wake request sent to scheduler.");
+            Logger.Write("RUN NOW: wait skipped by user -> next cycle starts immediately; after it finishes a fresh random interval is scheduled.");
         }
         else
         {
-            Logger.Write("RUN NOW: starting one-off cycle.");
+            Logger.Write("RUN NOW: auto is stopped -> starting one-off cycle now.");
             _ = Task.Run(async () =>
             {
                 try { await RunCycleGuardedAsync(_lifetimeCts.Token).ConfigureAwait(false); }
@@ -213,7 +217,7 @@ public sealed class AutomationEngine : IDisposable
                     var done = await Task.WhenAny(delayTask, wakeTask).ConfigureAwait(false);
                     if (done == wakeTask && !ct.IsCancellationRequested)
                     {
-                        Logger.Write("SCHEDULE: manual Run Now woke scheduler early.");
+                        Logger.Write("SCHEDULE: wait skipped by user (Run Now button) -> starting cycle now; next interval will be picked after this cycle.");
                     }
                 }
                 catch (OperationCanceledException) { break; }
@@ -276,6 +280,53 @@ public sealed class AutomationEngine : IDisposable
         set { _cycleStartedAtField = value; _currentCycleStartedAt = value; }
     }
 
+    private async Task ReviewDryRunPlanAsync(DryRunPlan plan, CancellationToken ct)
+    {
+        _phase = "Dry-Run Review";
+        StatusChanged?.Invoke();
+        Logger.Write($"DRY-RUN REVIEW: cycle #{plan.Cycle} plan is ready ({plan.BreedCount} breed(s), {plan.MergeCount} merge(s), hearts={plan.Hearts}); waiting for user decision (Approve / Reject)...");
+        Logger.Event("dry_run_review_waiting", new { cycle = _cycleNumber, breeds = plan.BreedCount, merges = plan.MergeCount, actions = plan.Actions.Count });
+
+        bool approved = true;
+        var handler = PlanApprovalRequested;
+        if (handler == null)
+        {
+            Logger.Write("DRY-RUN REVIEW: no review dialog attached -> plan marked approved by default (Dry-Run sends nothing anyway).");
+        }
+        else
+        {
+            try
+            {
+                approved = await handler(plan, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                Logger.Write("DRY-RUN REVIEW: review dialog error: " + ex.Message);
+                approved = false;
+            }
+        }
+
+        Logger.History(new
+        {
+            ts = DateTime.Now.ToString("O"),
+            action = "dry_run_review",
+            cycle = _cycleNumber,
+            approved,
+            hearts = plan.Hearts,
+            breeds = plan.BreedCount,
+            merges = plan.MergeCount,
+            plan = plan.Actions
+        });
+        Logger.Event("dry_run_review_decision", new { cycle = _cycleNumber, approved, breeds = plan.BreedCount, merges = plan.MergeCount });
+        if (approved)
+            Logger.Write($"DRY-RUN REVIEW: user APPROVED the plan ({plan.BreedCount} breed(s), {plan.MergeCount} merge(s)). Dry-Run sends nothing to the game; continuing to the next scheduled cycle.");
+        else
+            Logger.Write($"DRY-RUN REVIEW: user REJECTED the plan ({plan.BreedCount} breed(s), {plan.MergeCount} merge(s)). Plan skipped; continuing to the next scheduled cycle.");
+        _phase = "Idle";
+        StatusChanged?.Invoke();
+    }
+
     private async Task RunCycleAsync(CancellationToken ct)
     {
         _actionCount = 0;
@@ -295,6 +346,7 @@ public sealed class AutomationEngine : IDisposable
             return;
         }
 
+        Logger.Write($"STATE REFRESH: cycle #{_cycleNumber} is due -> reading fresh inventory from the game (manual changes between intervals are picked up)...");
         var state = await WaitForReadyStateAsync(ct).ConfigureAwait(false);
         if (state == null || !state.ok)
         {
@@ -308,8 +360,20 @@ public sealed class AutomationEngine : IDisposable
             int restrictedCount = f.Count(x => Restriction(x).Restricted);
             int breedEligible = f.Count(IsBreedEligible);
             int mergeEligible = f.Count(IsMergeEligible);
-            Logger.Write($"STATE: fish={f.Count} | hearts={state.charge} | tankLevel={state.tankLevel} tankExp={state.tankExp} | restricted={restrictedCount} | breedEligible={breedEligible} | mergeEligible(bc=0)={mergeEligible}");
+            Logger.Write($"STATE REFRESHED at cycle start: fish={f.Count} | hearts={state.charge} | tankLevel={state.tankLevel} tankExp={state.tankExp} | restricted={restrictedCount} | breedEligible={breedEligible} | mergeEligible(bc=0)={mergeEligible}");
             Logger.Event("state_summary", new { cycle = _cycleNumber, fish = f.Count, hearts = state.charge, restricted = restrictedCount, breedEligible, mergeEligible });
+            _currentPlan = _settings.DryRun
+                ? new DryRunPlan
+                {
+                    Cycle = _cycleNumber,
+                    CreatedAt = DateTime.Now,
+                    Hearts = state.charge,
+                    FishCount = f.Count,
+                    RestrictedCount = restrictedCount,
+                    BreedEligible = breedEligible,
+                    MergeEligible = mergeEligible
+                }
+                : null;
         }
 
         await WaitForNetworkReadyAsync(ct).ConfigureAwait(false);
@@ -323,6 +387,11 @@ public sealed class AutomationEngine : IDisposable
         StatusChanged?.Invoke();
         int merges = await RunMergePhaseAsync(ct).ConfigureAwait(false);
         _lastCycleMerges = merges;
+
+        if (_settings.DryRun && _currentPlan != null)
+        {
+            await ReviewDryRunPlanAsync(_currentPlan, ct).ConfigureAwait(false);
+        }
 
         int finalHearts = _lastCharge;
         double durationSec = (_cycleStartedAt.HasValue) ? (DateTime.Now - _cycleStartedAt.Value).TotalSeconds : 0;
@@ -617,6 +686,13 @@ public sealed class AutomationEngine : IDisposable
                     break;
                 }
                 Logger.Write($"BREED DRY-RUN: would breed same-tier+same-star group tier={group.Key.Tier} ({Catalog.TierName(group.Key.Tier)}) stars={group.Key.Stars}★ | A: {FishLine(a)} | B: {FishLine(b)} | simulatedHearts={dryRunHeartsRemaining}");
+                _currentPlan?.Actions.Add(new PlannedAction
+                {
+                    Kind = "BREED",
+                    Group = $"{Catalog.TierName(group.Key.Tier)} (tier {group.Key.Tier}) · {group.Key.Stars}★",
+                    Summary = $"Breed {a.Name} + {b.Name}",
+                    Details = $"A: {FishLine(a)} | B: {FishLine(b)} | simulated hearts: {dryRunHeartsRemaining} -> {dryRunHeartsRemaining - 1}"
+                });
                 usedThisCycle.Add(a.id);
                 usedThisCycle.Add(b.id);
                 dryRunHeartsRemaining--;
@@ -731,6 +807,13 @@ public sealed class AutomationEngine : IDisposable
             if (_settings.DryRun)
             {
                 Logger.Write($"MERGE DRY-RUN: would merge 10 fish | group={Catalog.TierName(group.Key.Tier)} {group.Key.Stars}★ | ids=[{string.Join(", ", chosen.Select(f => f.id))}] | fish=[{string.Join("; ", chosen.Select(f => $"{f.Name} {f.Grade}★ bc={f.bc}/{f.bm}"))}]");
+                _currentPlan?.Actions.Add(new PlannedAction
+                {
+                    Kind = "MERGE",
+                    Group = $"{Catalog.TierName(group.Key.Tier)} (tier {group.Key.Tier}) · {group.Key.Stars}★",
+                    Summary = $"Merge 10 fish → 1 result fish ({chosen[0].Name}, {chosen[0].TierName} {group.Key.Stars}★)",
+                    Details = string.Join("; ", chosen.Select(f => $"{f.Name} [{f.ty}] {f.Grade}★ bc={f.bc}/{f.bm} id={f.id}"))
+                });
                 foreach (var f in chosen) dryRunExcluded.Add(f.id);
                 okCount++;
                 continue;

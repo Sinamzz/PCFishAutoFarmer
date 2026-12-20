@@ -143,6 +143,28 @@ public sealed class AppSettings
     }
 }
 
+public sealed class PlannedAction
+{
+    public string Kind { get; set; } = "";
+    public string Group { get; set; } = "";
+    public string Summary { get; set; } = "";
+    public string Details { get; set; } = "";
+}
+
+public sealed class DryRunPlan
+{
+    public int Cycle { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.Now;
+    public int Hearts { get; set; }
+    public int FishCount { get; set; }
+    public int RestrictedCount { get; set; }
+    public int BreedEligible { get; set; }
+    public int MergeEligible { get; set; }
+    public List<PlannedAction> Actions { get; set; } = new();
+    public int BreedCount => Actions.Count(a => string.Equals(a.Kind, "BREED", StringComparison.OrdinalIgnoreCase));
+    public int MergeCount => Actions.Count(a => string.Equals(a.Kind, "MERGE", StringComparison.OrdinalIgnoreCase));
+}
+
 public sealed class PriceQuote
 {
     public string HashName { get; set; } = "";
