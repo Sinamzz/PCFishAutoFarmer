@@ -38,6 +38,8 @@ Nothing is a black box: every rule is explicit, every decision is written to a t
 | **Seven-tab GUI** | Dashboard, Inventory, Restricted Inventory, Seasonal Watchlist, Steam Market Prices, Logs and Settings. |
 | **Safe by default** | Configurable thresholds, retries, state-diff verification after every action and full settings persistence. |
 | **Dry-Run plan review** | In Dry-Run mode, every cycle opens a **Dry-Run Plan Review** window listing what the farmer would do; approve or reject the plan and the scheduler continues to the next cycle. Nothing is ever sent to the game. |
+| **24-hour history viewer** | In the **Logs** tab, **Last 24h History** opens a window with every breed and merge from the last 24 hours, drawn with fish icons. Breeds are green, merges are purple with the ten merged fish, **Details** expands parents/offspring or every merged fish on the same page, new entries are bold and already-seen entries are dimmed gray. |
+| **Fresh start on launch / Start** | Closing and reopening the app (or pressing **Start Auto** again while it is waiting) resets the interval to zero: the first cycle runs immediately and a fresh 10–15 minute interval starts after it. |
 
 ---
 
@@ -56,7 +58,17 @@ Nothing is a black box: every rule is explicit, every decision is written to a t
   <img src="docs/screenshots/dry-run-plan.png" alt="Dry-Run Plan Review window" width="72%">
 </p>
 
-<p align="center"><sub>Captured in Dry-Run mode. Inventory IDs and prices are shown for demonstration.</sub></p>
+<p align="center">
+  <img src="docs/screenshots/history-last-24h.png" alt="Last 24 hours breed and merge history window" width="72%">
+</p>
+<p align="center"><sub><b>Logs → Last 24h History:</b> new entries are bold with a NEW badge, already-seen entries are dimmed gray, breeds are green and merges are purple with the ten icons shown.</sub></p>
+
+<p align="center">
+  <img src="docs/screenshots/history-details.png" alt="Expanded merge details showing all ten merged fish and the result fish with icons" width="72%">
+</p>
+<p align="center"><sub>Details expands in place: for a merge it lists every merged fish and the result fish with icons; for a breed it shows both parents and the offspring.</sub></p>
+
+<p align="center"><sub>Captured in Dry-Run mode with sample history data. Inventory IDs and prices are shown for demonstration.</sub></p>
 
 ---
 
@@ -222,8 +234,25 @@ Fresh fetches override the cache and are always available manually. A failed fet
 | **Restricted Inventory** | Read-only list of every fish the automation will never touch, with the reasons spelled out. |
 | **Seasonal Watchlist** | All seasonal fish and recipe data for Seasons 1–3: target, tier, season, role and purpose, plus a recipe reference panel (11 recipes, 46 watch types). |
 | **Steam Market Prices** | The full saved quote table (type, species, stars, USD price, lock flag, Steam price text, market hash name), fetch status and the manual fetch button. |
-| **Logs (English)** | Live color-coded log view with buttons to open the log folder, open the text log, or clear the view. |
+| **Logs (English)** | Live log view with buttons to open the last 24 hours of breed/merge history, open the log folder, open the text log, or clear the view. |
 | **Settings** | Every path, port, threshold, delay, retry count, restriction-factor toggle, price-lock confirmation and the Dry-Run switch. |
+
+---
+
+## Last 24 hours history
+
+The **Logs (English)** tab has a **Last 24h History** button. It opens the **Breed & Merge History — Last 24 Hours** window on the same page:
+
+- **Only actions from the last 24 hours** are listed, newest first (every `breed` and `merge` record from `PCFishAutoFarmer.history.jsonl`; Dry-Run plans and older records are excluded).
+- **Breeds and merges are visually separated:** every breed card has a green accent and `BREED` badge, every merge card has a purple accent and `MERGE` badge.
+- **Fish icons everywhere:** each fish is drawn with a species-colored fish icon (tier-colored ring) next to its name, tier, stars and `bc/bm`.
+- **Details** (or clicking the card) expands it in place:
+  - **BREED** → Parent A, Parent B and the Offspring with icons, tier, stars, `bc/bm`, type and id, plus request id, hearts before → after, `resultOk`, `verified` and the game message.
+  - **MERGE** → the summary row already shows the ten merged fish icons, the merged-fish names with counts, and the result fish; expanding lists all ten merged fish with icons and ids, the result fish, consumed count, `resultOk`, `verified` and the game message.
+- **Seen / unseen marking:**
+  - Entries added since your previous visit are **bold** with a **NEW** badge and vivid icons.
+  - Opening the window counts every shown entry as **seen**: the state is saved to `PCFishAutoFarmer.history_seen.json` (`LastViewedUtc`), and on the next visit those entries are dimmed gray with grayscale icons.
+  - Anything created after that timestamp stays bold on the next visit. The header shows `NEW` vs `Seen` counts and the previous view time.
 
 ---
 
@@ -292,9 +321,12 @@ All settings live in `PCFishAutoFarmer.settings.json` next to the executable and
 | `MaxActionsPerCycle` | `60` | Overall action cap per cycle |
 | `DryRun` | `false` | Build a plan only and open the Dry-Run Plan Review window each cycle; never send `BREED` or `MERGE` |
 
-### Skip Wait & Run
+### Skip Wait & Run, Start Auto and app relaunch
 
-The **Skip Wait & Run** button in the header ignores the current interval wait **once**. If the scheduler is counting down to the next cycle, pressing it starts that cycle immediately; when the cycle finishes, a fresh random 10–15 minute interval is chosen as usual. It does not disable intervals or chain cycles — the next cycle still arrives either at the scheduled time or when you press the button again. The helper's 60-second minimum spacing between game actions and the per-cycle action caps still apply.
+- **Skip Wait & Run** ignores the current interval wait **once**: the waiting cycle starts immediately and a fresh random 10–15 minute interval is chosen after it. It does not disable intervals or chain cycles.
+- **Start Auto** starts the scheduler when stopped with the interval at zero (first cycle runs immediately). If the scheduler is already running and **waiting** for the next interval, pressing **Start Auto** again resets the interval to zero and starts a cycle right away; a fresh random interval begins when that cycle ends. If a cycle is already in progress, Start only logs that the reset is ignored for now.
+- **Closing and reopening the app** never restores an old countdown: every launch starts with the interval at zero, so the first cycle runs immediately and the random interval starts after it. When startup price refresh is enabled and the cached prices are older than 6 hours, the refresh runs in the background while that first cycle starts immediately using the cached locks (if no price cache exists at all, prices are fetched once before the first cycle so price protection is active).
+- The helper's 60-second minimum spacing between game actions and the per-cycle action caps still apply.
 
 ---
 
@@ -310,6 +342,7 @@ Everything is stored beside the executable:
 | `PCFishAutoFarmer.log` | Human-readable English text log (shown in the Logs tab) |
 | `PCFishAutoFarmer.events.jsonl` | Structured lifecycle events |
 | `PCFishAutoFarmer.history.jsonl` | Per-action history for every breed and merge (parents, child, hearts, verification) |
+| `PCFishAutoFarmer.history_seen.json` | Last time the 24-hour history window was opened (`LastViewedUtc`) — drives bold/new vs dimmed/seen |
 | `PCFishAutoFarmer.selftest.log` | Output of command-line self-tests |
 
 Log lines cover connection attempts, state summaries, breed parents and offspring, merge materials and results, heart changes, verification, price fetch progress, price locks, seasonal protection and schedule decisions.
@@ -363,6 +396,9 @@ The build output appears in `bin\Release\net7.0-windows\` and the publish output
 | `AutomationEngine.cs` | Scheduler, retries, breed/merge phases, dry-run plan collection, verification, logging |
 | `MainForm.cs` | Seven-tab WinForms interface |
 | `PlanReviewDialog.cs` | Dry-Run plan review window (Approve / Reject) |
+| `HistoryModels.cs` | 24-hour breed/merge history parser and seen-state persistence |
+| `HistoryViewerForm.cs` | Last-24h history window (action cards, in-place Details, seen/unseen styling) |
+| `FishIconFactory.cs` | Procedural fish icons and tier rings used by the history window |
 | `SelfTest.cs` | Command-line self-test modes |
 
 ---
@@ -392,6 +428,15 @@ No. It only tracks seasonal recipes in the watchlist and keeps protected ingredi
 
 **How does Skip Wait & Run work? Does it disable intervals?**
 No. It skips the current wait for one cycle only: the cycle starts right away, and as soon as it ends a fresh random 10–15 minute interval is scheduled. The next cycle arrives at that scheduled time or when you press Skip Wait & Run again.
+
+**Does restarting the app or pressing Start Auto remember the old countdown?**
+No. The remaining wait is never saved across restarts. Reopening the app (with `AutoRun` on) resets the interval to zero and starts the first cycle immediately; pressing **Start Auto** while the scheduler is already running and waiting does the same. After that cycle, a fresh random 10–15 minute interval is chosen. If the price cache is stale, it is refreshed in the background without delaying that first cycle.
+
+**How does the Last 24h History window decide what is bold or dimmed?**
+It compares each breed/merge timestamp against `LastViewedUtc` in `PCFishAutoFarmer.history_seen.json`. When the window opens, entries newer than the previous view are shown bold with a `NEW` badge; then `LastViewedUtc` is set to the current time so those entries appear dimmed gray on the next visit, while anything created later stays bold until you open the window again.
+
+**Where do the fish icons in the history window come from?**
+They are generated procedurally by `FishIconFactory.cs` from each fish's species code and star rating (species-colored fish shape with a tier-colored ring), so no external image files or game assets are needed.
 
 **Does the app see changes I made manually while it was waiting?**
 Yes. Every cycle starts by sending a fresh `STATE` request to the game before planning, and the dashboard and inventory grids update immediately with the new data. The log shows `STATE REFRESH: ...` and `STATE REFRESHED at cycle start: ...` for each cycle.
