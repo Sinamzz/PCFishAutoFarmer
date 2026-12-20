@@ -88,16 +88,21 @@ public sealed class AutomationEngine : IDisposable
 
             if (_settings.PriceFetchOnStartup)
             {
-                bool hasFreshCache = Protection.Cache != null &&
-                                     (DateTime.UtcNow - Protection.Cache.FetchedAtUtc) < TimeSpan.FromHours(6) &&
-                                     Protection.Cache.Items.Count > 0;
+                bool hasCache = Protection.Cache != null && Protection.Cache.Items.Count > 0;
+                bool hasFreshCache = hasCache && (DateTime.UtcNow - Protection.Cache!.FetchedAtUtc) < TimeSpan.FromHours(6);
                 if (hasFreshCache)
                 {
                     Logger.Write($"PRICE FETCH startup skipped: using fresh cache ({Protection.Cache!.Items.Count} quotes, fetched {Protection.Cache.FetchedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}); use 'Fetch Steam Prices' to refresh manually.");
                     _lastPriceFetchMessage = $"Cached: {Protection.Cache.Items.Count} quotes fetched {Protection.Cache.FetchedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}; above ${_settings.PriceLockUsd:0.00} = {Protection.GetLockedQuotes().Count}; price protection={(_settings.ProtectPriceLocked ? "ON" : "OFF")}";
                 }
+                else if (hasCache)
+                {
+                    Logger.Write($"PRICE FETCH startup: cached prices are older than 6 hours (fetched {Protection.Cache!.FetchedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}) -> refreshing in the background; the first cycle starts immediately using the cached locks.");
+                    _ = Task.Run(() => FetchPricesInternalAsync("startup background", _lifetimeCts.Token));
+                }
                 else
                 {
+                    Logger.Write("PRICE FETCH startup: no price cache found -> fetching prices once before the first cycle so price locks are active from the start.");
                     await FetchPricesInternalAsync("startup", _lifetimeCts.Token).ConfigureAwait(false);
                 }
             }
@@ -146,13 +151,22 @@ public sealed class AutomationEngine : IDisposable
         if (_disposed) return;
         if (_autoRunning)
         {
-            Logger.Write("AUTO: already running.");
+            if (_cycleInProgress)
+            {
+                Logger.Write("AUTO: Start pressed while a cycle is already running -> interval reset ignored for now; the next random interval is chosen when this cycle ends.");
+                return;
+            }
+            try { if (_wakeSignal.CurrentCount == 0) _wakeSignal.Release(); } catch { }
+            Logger.Write("AUTO: Start pressed while running -> interval reset to zero; starting a cycle now, then a fresh random interval.");
+            StatusChanged?.Invoke();
             return;
         }
+        try { while (_wakeSignal.Wait(0)) { } } catch { }
         _autoRunning = true;
+        _nextRunAt = null;
         _loopCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
         _loopTask = Task.Run(() => LoopAsync(_loopCts.Token));
-        Logger.Write("AUTO: scheduler started.");
+        Logger.Write("AUTO: scheduler started -> interval starts at zero, first cycle runs immediately; a fresh random interval begins after this cycle.");
         AutoRunningChanged?.Invoke(true);
         StatusChanged?.Invoke();
     }
@@ -217,7 +231,7 @@ public sealed class AutomationEngine : IDisposable
                     var done = await Task.WhenAny(delayTask, wakeTask).ConfigureAwait(false);
                     if (done == wakeTask && !ct.IsCancellationRequested)
                     {
-                        Logger.Write("SCHEDULE: wait skipped by user (Run Now button) -> starting cycle now; next interval will be picked after this cycle.");
+                        Logger.Write("SCHEDULE: wait skipped by user -> starting cycle now; next interval will be picked after this cycle.");
                     }
                 }
                 catch (OperationCanceledException) { break; }

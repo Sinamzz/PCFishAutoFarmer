@@ -159,7 +159,7 @@ public sealed class MainForm : Form
         _btnFetch = MakeHeaderButton("Fetch Steam Prices", Color.FromArgb(120, 88, 180));
         buttons.Controls.AddRange(new Control[] { _btnStart, _btnStop, _btnRunNow, _btnFetch });
         _tips.SetToolTip(_btnRunNow, "Ignore the current interval wait: start the next cycle right now, then wait a fresh random interval afterwards.");
-        _tips.SetToolTip(_btnStart, "Start the auto scheduler.");
+        _tips.SetToolTip(_btnStart, "Start the auto scheduler. If it is already running and waiting, resets the interval to zero and starts a cycle immediately.");
         _tips.SetToolTip(_btnStop, "Stop the auto scheduler after cancelling any active wait.");
         _tips.SetToolTip(_btnFetch, "Fetch fresh USD prices for the whole PC FISH market and refresh price locks.");
         header.Controls.Add(buttons);
@@ -393,6 +393,31 @@ public sealed class MainForm : Form
     {
         var page = new TabPage("Logs (English)") { BackColor = Color.FromArgb(245, 247, 251), Padding = new Padding(10) };
         var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 38, WrapContents = false, BackColor = Color.White, Padding = new Padding(6, 4, 6, 4) };
+        var btnHistory = new Button
+        {
+            Text = "Last 24h History",
+            AutoSize = true,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(46, 110, 170),
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+            UseVisualStyleBackColor = false
+        };
+        btnHistory.FlatAppearance.BorderSize = 0;
+        btnHistory.Click += (_, _) =>
+        {
+            try
+            {
+                using var dlg = new HistoryViewerForm();
+                dlg.ShowDialog(this);
+            }
+            catch (Exception ex)
+            {
+                Logger.Write("HISTORY VIEW: failed to open window: " + ex.Message);
+            }
+        };
+        _tips.SetToolTip(btnHistory, "Open the last 24 hours of breeds and merges with fish icons, merge colors and expandable details. Entries are marked as seen when you view them.");
         var btnOpenFolder = new Button { Text = "Open Log Folder", AutoSize = true, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(232, 238, 247) };
         var btnOpenLog = new Button { Text = "Open Log File", AutoSize = true, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(232, 238, 247) };
         var btnClear = new Button { Text = "Clear View", AutoSize = true, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(232, 238, 247) };
@@ -400,7 +425,7 @@ public sealed class MainForm : Form
         btnOpenFolder.Click += (_, _) => { try { Process.Start(new ProcessStartInfo("explorer.exe", AppContext.BaseDirectory) { UseShellExecute = true }); } catch { } };
         btnOpenLog.Click += (_, _) => { try { if (File.Exists(AppPaths.LogFile)) Process.Start(new ProcessStartInfo("notepad.exe", AppPaths.LogFile) { UseShellExecute = true }); } catch { } };
         btnClear.Click += (_, _) => _txtLog.Clear();
-        top.Controls.AddRange(new Control[] { btnOpenFolder, btnOpenLog, btnClear, lblLogPath });
+        top.Controls.AddRange(new Control[] { btnHistory, btnOpenFolder, btnOpenLog, btnClear, lblLogPath });
         _txtLog = new TextBox
         {
             Dock = DockStyle.Fill,
@@ -1088,7 +1113,7 @@ public sealed class MainForm : Form
         _lblLastCycle.Text = $"Cycle #{_engine.CycleNumber}: breeds={_engine.LastCycleBreeds}, merges={_engine.LastCycleMerges}, status={(_engine.CycleInProgress ? "running" : "completed")}";
         _lblDryRun.Text = _settings.DryRun ? "DRY-RUN ENABLED — plan review window opens each cycle; no real BREED/MERGE commands are sent." : "LIVE — real BREED/MERGE commands enabled by rules.";
 
-        _btnStart.Enabled = !_engine.AutoRunning;
+        _btnStart.Enabled = !_engine.CycleInProgress;
         _btnStop.Enabled = _engine.AutoRunning;
         _btnRunNow.Enabled = !_engine.CycleInProgress;
         _btnFetch.Enabled = !_engine.IsPriceFetching;

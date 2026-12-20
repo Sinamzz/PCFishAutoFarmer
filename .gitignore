@@ -22,5 +22,6 @@ PCFishAutoFarmer.seasonal_protected.json
 PCFishAutoFarmer.log
 PCFishAutoFarmer.events.jsonl
 PCFishAutoFarmer.history.jsonl
+PCFishAutoFarmer.history_seen.json
 PCFishAutoFarmer.selftest.log
 *.log

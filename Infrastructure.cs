@@ -12,6 +12,7 @@ public static class AppPaths
     public static string LogFile => Path.Combine(BaseDir, "PCFishAutoFarmer.log");
     public static string EventsFile => Path.Combine(BaseDir, "PCFishAutoFarmer.events.jsonl");
     public static string HistoryFile => Path.Combine(BaseDir, "PCFishAutoFarmer.history.jsonl");
+    public static string HistorySeenFile => Path.Combine(BaseDir, "PCFishAutoFarmer.history_seen.json");
 
     public static string ResolveWorkerPath(string configured)
     {
