@@ -1,0 +1,26 @@
+# Build output
+bin/
+obj/
+publish/
+release/
+dist/
+artifacts/
+*.nupkg
+*.zip
+
+# Visual Studio / Rider
+.vs/
+.idea/
+*.user
+*.suo
+*.userprefs
+
+# Runtime / local data (never commit personal or generated files)
+PCFishAutoFarmer.settings.json
+PCFishAutoFarmer.prices.json
+PCFishAutoFarmer.seasonal_protected.json
+PCFishAutoFarmer.log
+PCFishAutoFarmer.events.jsonl
+PCFishAutoFarmer.history.jsonl
+PCFishAutoFarmer.selftest.log
+*.log
