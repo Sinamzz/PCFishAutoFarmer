@@ -1,0 +1,959 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+
+namespace PCFishAutoFarmer;
+
+public sealed class FishRow
+{
+    public string Id { get; set; } = "";
+    public string ShortId { get; set; } = "";
+    public string Type { get; set; } = "";
+    public string Name { get; set; } = "";
+    public int TierNum { get; set; }
+    public string Tier { get; set; } = "";
+    public int StarNum { get; set; }
+    public string Stars { get; set; } = "";
+    public string Breed { get; set; } = "";
+    public int BreedCount { get; set; }
+    public int BreedMax { get; set; }
+    public string Status { get; set; } = "";
+    public string MarketUsd { get; set; } = "N/A";
+    public string Protection { get; set; } = "";
+    public string Cooldown { get; set; } = "";
+    public bool IsRestricted { get; set; }
+    public bool IsEligibleBreed { get; set; }
+    public bool IsEligibleMerge { get; set; }
+    public string SearchText { get; set; } = "";
+}
+
+public sealed class PriceRow
+{
+    public string Type { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Stars { get; set; } = "";
+    public string PriceUsd { get; set; } = "";
+    public string Locked { get; set; } = "";
+    public string HashName { get; set; } = "";
+    public string PriceText { get; set; } = "";
+}
+
+public sealed class SeasonalRow
+{
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Tier { get; set; } = "";
+    public int Season { get; set; }
+    public string Role { get; set; } = "";
+    public string Purpose { get; set; } = "";
+}
+
+public sealed class MainForm : Form
+{
+    private readonly AppSettings _settings;
+    private readonly ProtectionService _protection;
+    private readonly AutomationEngine _engine;
+    private readonly System.Windows.Forms.Timer _uiTimer = new() { Interval = 500 };
+
+    private List<FishRow> _allRows = new();
+    private bool _initializing = true;
+
+    private Label _lblTitle = null!;
+    private Button _btnStart = null!, _btnStop = null!, _btnRunNow = null!, _btnFetch = null!;
+    private Label _lblStatus = null!, _lblPhase = null!, _lblConnection = null!, _lblCycle = null!, _lblNextRun = null!;
+    private Label _lblHearts = null!, _lblCounts = null!, _lblProtected = null!, _lblPrice = null!, _lblLastCycle = null!, _lblDryRun = null!;
+    private StatusStrip _statusStrip = null!;
+    private ToolStripStatusLabel _stripStatus = null!, _stripNext = null!, _stripPrice = null!;
+
+    private TextBox _txtSearch = null!;
+    private ComboBox _cmbFilter = null!;
+    private Label _lblInventorySummary = null!;
+    private DataGridView _gridAll = null!, _gridRestricted = null!, _gridPrices = null!, _gridSeasonal = null!;
+    private TextBox _txtRecipes = null!;
+
+    private Button _btnFetchMarket = null!;
+    private Label _lblMarketStatus = null!, _lblMarketSummary = null!;
+
+    private TextBox _txtLog = null!;
+
+    private TextBox _txtWorkerPath = null!, _txtGameExePath = null!, _txtAppId = null!;
+    private NumericUpDown _numWorkerPort = null!, _numMinDelay = null!, _numMaxDelay = null!, _numPriceLock = null!;
+    private NumericUpDown _numConnectAttempts = null!, _numConnectDelay = null!, _numActionAttempts = null!, _numActionDelay = null!;
+    private NumericUpDown _numActionInterval = null!, _numMaxBreeds = null!, _numMaxMerges = null!;
+    private CheckBox _chkLaunchSteam = null!, _chkCloseAfter = null!, _chkFetchOnStart = null!, _chkDryRun = null!;
+    private CheckBox _chkProtectS1 = null!, _chkProtectS2 = null!, _chkProtectS3 = null!;
+    private Label _lblSettingsSave = null!;
+    private Label _lblFiles = null!;
+
+    public MainForm()
+    {
+        _settings = SettingsStore.Load();
+        _protection = new ProtectionService(_settings);
+        _engine = new AutomationEngine(_settings, _protection);
+
+        Text = "PCFish Auto Farmer";
+        MinimumSize = new Size(1080, 680);
+        var work = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1366, 740);
+        Size = new Size(
+            Math.Min(1320, Math.Max(1080, work.Width - 30)),
+            Math.Min(860, Math.Max(680, work.Height - 20)));
+        StartPosition = FormStartPosition.CenterScreen;
+        Font = new Font("Segoe UI", 9f);
+        BackColor = Color.FromArgb(245, 247, 251);
+
+        BuildUi();
+        WireEvents();
+        Logger.Write("=== PCFish Auto Farmer GUI started ===");
+        Logger.Write($"SETTINGS: file={AppPaths.SettingsFile} | worker={AppPaths.ResolveWorkerPath(_settings.WorkerPath)} | game={AppPaths.ResolveGameExePath(_settings.GameExePath)}");
+        Logger.Write($"SETTINGS: interval={_settings.MinDelayMinutes}-{_settings.MaxDelayMinutes}min | delay range random | currency=USD | priceLock=${_settings.PriceLockUsd:0.00} | dryRun={_settings.DryRun}");
+
+        LoadSeasonalView();
+        RefreshMarketGrid();
+        RefreshAllData();
+        UpdateDashboard();
+
+        Shown += async (_, _) =>
+        {
+            _initializing = false;
+            try { await _engine.InitializeAndMaybeStartAsync(); }
+            catch (Exception ex) { Logger.Write("INIT ERROR (UI): " + ex.Message); }
+            UpdateDashboard();
+        };
+        FormClosing += (_, _) =>
+        {
+            try { _engine.Dispose(); } catch { }
+        };
+    }
+
+    private void BuildUi()
+    {
+
+        var header = new Panel { Dock = DockStyle.Top, Height = 64, BackColor = Color.FromArgb(24, 38, 62), Padding = new Padding(12, 10, 12, 10) };
+        _lblTitle = new Label
+        {
+            Text = "PCFish Auto Farmer",
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 15f, FontStyle.Bold),
+            AutoSize = true,
+            Location = new Point(14, 16)
+        };
+        var buttons = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right,
+            AutoSize = true,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            Padding = new Padding(0, 4, 0, 0),
+            BackColor = Color.Transparent
+        };
+        _btnStart = MakeHeaderButton("Start Auto", Color.FromArgb(46, 160, 67));
+        _btnStop = MakeHeaderButton("Stop", Color.FromArgb(190, 60, 60));
+        _btnRunNow = MakeHeaderButton("Run Now", Color.FromArgb(49, 110, 190));
+        _btnFetch = MakeHeaderButton("Fetch Steam Prices", Color.FromArgb(120, 88, 180));
+        buttons.Controls.AddRange(new Control[] { _btnStart, _btnStop, _btnRunNow, _btnFetch });
+        header.Controls.Add(buttons);
+        header.Controls.Add(_lblTitle);
+
+        _statusStrip = new StatusStrip { BackColor = Color.FromArgb(232, 238, 247) };
+        _stripStatus = new ToolStripStatusLabel("Status: starting...") { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
+        _stripNext = new ToolStripStatusLabel("Next run: —");
+        _stripPrice = new ToolStripStatusLabel("Prices: —");
+        _statusStrip.Items.AddRange(new ToolStripItem[] { _stripStatus, _stripNext, _stripPrice });
+
+        var tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(14, 6) };
+        tabs.TabPages.Add(BuildDashboardTab());
+        tabs.TabPages.Add(BuildInventoryTab());
+        tabs.TabPages.Add(BuildRestrictedTab());
+        tabs.TabPages.Add(BuildSeasonalTab());
+        tabs.TabPages.Add(BuildMarketTab());
+        tabs.TabPages.Add(BuildLogsTab());
+        tabs.TabPages.Add(BuildSettingsTab());
+
+        Controls.Add(tabs);
+        Controls.Add(header);
+        Controls.Add(_statusStrip);
+    }
+
+    private static Button MakeHeaderButton(string text, Color back)
+    {
+        return new Button
+        {
+            Text = text,
+            AutoSize = true,
+            Height = 34,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = back,
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            Margin = new Padding(6, 0, 0, 0),
+            Padding = new Padding(8, 0, 8, 0),
+            Cursor = Cursors.Hand,
+            UseVisualStyleBackColor = false
+        };
+    }
+
+    private TabPage BuildDashboardTab()
+    {
+        var page = new TabPage("Dashboard") { BackColor = Color.FromArgb(245, 247, 251), Padding = new Padding(14) };
+        var card = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(20) };
+        var title = new Label { Text = "Automation Status", Font = new Font("Segoe UI", 13f, FontStyle.Bold), ForeColor = Color.FromArgb(24, 38, 62), AutoSize = true, Location = new Point(20, 16) };
+        card.Controls.Add(title);
+
+        int y = 62;
+        Label AddRow(string caption, out Label valueLabel)
+        {
+            var cap = new Label { Text = caption, ForeColor = Color.FromArgb(100, 112, 130), AutoSize = true, Location = new Point(22, y), Font = new Font("Segoe UI", 10f) };
+            valueLabel = new Label { Text = "—", ForeColor = Color.FromArgb(24, 38, 62), AutoSize = true, Location = new Point(230, y), Font = new Font("Segoe UI", 10f, FontStyle.Bold) };
+            card.Controls.Add(cap);
+            card.Controls.Add(valueLabel);
+            y += 32;
+            return cap;
+        }
+
+        AddRow("Scheduler / Status:", out _lblStatus);
+        AddRow("Current phase:", out _lblPhase);
+        AddRow("Connection:", out _lblConnection);
+        AddRow("Cycle:", out _lblCycle);
+        AddRow("Next run:", out _lblNextRun);
+        AddRow("Hearts (breed charge):", out _lblHearts);
+        AddRow("Inventory summary:", out _lblCounts);
+        AddRow("Restricted inventory:", out _lblProtected);
+        AddRow("Steam prices:", out _lblPrice);
+        AddRow("Last completed cycle:", out _lblLastCycle);
+        AddRow("Safety mode:", out _lblDryRun);
+
+        var info = new Label
+        {
+            AutoSize = false,
+            Bounds = new Rectangle(22, y + 16, 1000, 150),
+            ForeColor = Color.FromArgb(80, 94, 114),
+            Text = "Rules:\r\n" +
+                   "• Breed only same-tier + same-star pairs (Rare/Uncommon/Common, stars 1-4), highest tier/star first.\r\n" +
+                   "• Merge only groups of 10 same-tier + same-star fish where every fish has BreedCount = 0.\r\n" +
+                   "• Never touched: Legendary, Mythic, 5★, seasonal fish, protected recipe fish (Season 3 by default) and price-locked fish.\r\n" +
+                   "• Every action and offspring is logged in English (text log + JSONL history)."
+        };
+        info.Font = new Font("Segoe UI", 9f);
+        card.Controls.Add(info);
+        page.Controls.Add(card);
+        return page;
+    }
+
+    private TabPage BuildInventoryTab()
+    {
+        var page = new TabPage("Inventory") { BackColor = Color.FromArgb(245, 247, 251), Padding = new Padding(10) };
+        var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 42, WrapContents = false, BackColor = Color.White, Padding = new Padding(8, 6, 8, 4) };
+        top.Controls.Add(new Label { Text = "Search:", AutoSize = true, Margin = new Padding(4, 7, 4, 0) });
+        _txtSearch = new TextBox { Width = 230, Margin = new Padding(0, 3, 12, 0), PlaceholderText = "name / type / id / tier" };
+        _cmbFilter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 210, Margin = new Padding(0, 3, 12, 0) };
+        _cmbFilter.Items.AddRange(new object[]
+        {
+            "All fish", "Eligible for Breed", "Eligible for Merge", "Restricted (do not touch)", "Has BreedCount > 0", "Exhausted (BreedCount = 0)", "Cooldown / unavailable"
+        });
+        _cmbFilter.SelectedIndex = 0;
+        _lblInventorySummary = new Label { AutoSize = true, Margin = new Padding(8, 7, 0, 0), ForeColor = Color.FromArgb(80, 94, 114) };
+        top.Controls.AddRange(new Control[] { _txtSearch, _cmbFilter, _lblInventorySummary });
+
+        _gridAll = CreateGrid();
+        AddColumns(_gridAll, new[]
+        {
+            ("ShortId", "ID", 90), ("Type", "Type", 80), ("Name", "Species", 175), ("Tier", "Tier", 90),
+            ("Stars", "Stars", 80), ("Breed", "Breed (bc/bm)", 95), ("Status", "Status", 150),
+            ("MarketUsd", "Market (USD)", 95), ("Protection", "Protection / Reason", 300), ("Cooldown", "Cooldown (nx)", 140)
+        });
+        _gridAll.CellFormatting += GridAll_CellFormatting;
+        _gridAll.SelectionChanged += (_, _) => UpdateInventoryDetail();
+        var detail = new Label { Dock = DockStyle.Bottom, Height = 26, Text = "Select a fish to see full details.", ForeColor = Color.FromArgb(70, 84, 104), BackColor = Color.White, Padding = new Padding(8, 4, 0, 0) };
+        detail.Name = "lblInventoryDetail";
+
+        var container = new Panel { Dock = DockStyle.Fill };
+        container.Controls.Add(_gridAll);
+        container.Controls.Add(detail);
+        page.Controls.Add(container);
+        page.Controls.Add(top);
+        return page;
+    }
+
+    private TabPage BuildRestrictedTab()
+    {
+        var page = new TabPage("Restricted Inventory") { BackColor = Color.FromArgb(245, 247, 251), Padding = new Padding(10) };
+        var note = new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 44,
+            BackColor = Color.FromArgb(255, 243, 224),
+            ForeColor = Color.FromArgb(130, 74, 0),
+            Padding = new Padding(10, 8, 10, 0),
+            Text = "READ-ONLY SAFE LIST — automation will NEVER breed, merge, or export these fish.\r\nProtected: Legendary, Mythic, 5★, seasonal fish, recipe fish for protected seasons, and fish whose Steam price is above the USD threshold."
+        };
+        _gridRestricted = CreateGrid();
+        AddColumns(_gridRestricted, new[]
+        {
+            ("ShortId", "ID", 90), ("Type", "Type", 80), ("Name", "Species", 175), ("Tier", "Tier", 95),
+            ("Stars", "Stars", 80), ("Breed", "Breed (bc/bm)", 95), ("MarketUsd", "Market (USD)", 95), ("Protection", "Restriction Reason(s)", 520)
+        });
+        _gridRestricted.CellFormatting += (s, e) =>
+        {
+            if (e.RowIndex >= 0 && e.ColumnIndex == _gridRestricted.Columns["Protection"]!.Index)
+                e.CellStyle!.ForeColor = Color.FromArgb(170, 40, 40);
+        };
+        page.Controls.Add(_gridRestricted);
+        page.Controls.Add(note);
+        return page;
+    }
+
+    private TabPage BuildSeasonalTab()
+    {
+        var page = new TabPage("Seasonal Watchlist") { BackColor = Color.FromArgb(245, 247, 251), Padding = new Padding(10) };
+        var note = new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 46,
+            BackColor = Color.FromArgb(232, 242, 255),
+            ForeColor = Color.FromArgb(25, 65, 130),
+            Padding = new Padding(10, 6, 10, 0),
+            Text = "Seasonal fish and recipe ingredients/targets from the game data (Seasons 1, 2, and 3).\r\nSeasonal fish are always protected. Recipe ingredient protection can be enabled per season in Settings (default: Season 3)."
+        };
+        _gridSeasonal = CreateGrid();
+        AddColumns(_gridSeasonal, new[]
+        {
+            ("Code", "Code", 85), ("Name", "Name", 180), ("Tier", "Tier", 100), ("Season", "Season", 65),
+            ("Role", "Role", 170), ("Purpose", "Protected Because", 460)
+        });
+        _txtRecipes = new TextBox
+        {
+            Dock = DockStyle.Bottom,
+            Height = 160,
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Vertical,
+            Font = new Font("Consolas", 9f),
+            BackColor = Color.White,
+            BorderStyle = BorderStyle.FixedSingle
+        };
+        _gridSeasonal.Dock = DockStyle.Fill;
+        var splitHost = new Panel { Dock = DockStyle.Fill };
+        splitHost.Controls.Add(_gridSeasonal);
+        splitHost.Controls.Add(_txtRecipes);
+        page.Controls.Add(splitHost);
+        page.Controls.Add(note);
+        return page;
+    }
+
+    private TabPage BuildMarketTab()
+    {
+        var page = new TabPage("Steam Market Prices") { BackColor = Color.FromArgb(245, 247, 251), Padding = new Padding(10) };
+        var top = new Panel { Dock = DockStyle.Top, Height = 92, BackColor = Color.White, Padding = new Padding(10) };
+        _btnFetchMarket = new Button
+        {
+            Text = "Fetch Steam Prices (USD)",
+            Location = new Point(12, 12),
+            Size = new Size(185, 34),
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(120, 88, 180),
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            Cursor = Cursors.Hand
+        };
+        _lblMarketStatus = new Label { AutoSize = true, Location = new Point(212, 14), Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), ForeColor = Color.FromArgb(24, 38, 62) };
+        _lblMarketSummary = new Label { AutoSize = false, Bounds = new Rectangle(212, 40, 980, 44), ForeColor = Color.FromArgb(80, 94, 114) };
+        top.Controls.AddRange(new Control[] { _btnFetchMarket, _lblMarketStatus, _lblMarketSummary });
+        _gridPrices = CreateGrid();
+        AddColumns(_gridPrices, new[]
+        {
+            ("Type", "Type", 80), ("Name", "Species", 190), ("Stars", "Stars", 85), ("PriceUsd", "Lowest Price (USD)", 130),
+            ("Locked", "Price Locked?", 110), ("PriceText", "Steam Price Text", 130), ("HashName", "Market Hash Name", 400)
+        });
+        _gridPrices.CellFormatting += (s, e) =>
+        {
+            if (e.RowIndex >= 0 && e.ColumnIndex == _gridPrices.Columns["Locked"]!.Index &&
+                Convert.ToString(e.Value)?.StartsWith("YES", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                e.CellStyle!.ForeColor = Color.FromArgb(175, 35, 35);
+                e.CellStyle.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+            }
+        };
+        page.Controls.Add(_gridPrices);
+        page.Controls.Add(top);
+        return page;
+    }
+
+    private TabPage BuildLogsTab()
+    {
+        var page = new TabPage("Logs (English)") { BackColor = Color.FromArgb(245, 247, 251), Padding = new Padding(10) };
+        var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 38, WrapContents = false, BackColor = Color.White, Padding = new Padding(6, 4, 6, 4) };
+        var btnOpenFolder = new Button { Text = "Open Log Folder", AutoSize = true, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(232, 238, 247) };
+        var btnOpenLog = new Button { Text = "Open Log File", AutoSize = true, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(232, 238, 247) };
+        var btnClear = new Button { Text = "Clear View", AutoSize = true, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(232, 238, 247) };
+        var lblLogPath = new Label { Text = "  " + AppPaths.LogFile, AutoSize = true, Margin = new Padding(10, 8, 0, 0), ForeColor = Color.FromArgb(90, 104, 124) };
+        btnOpenFolder.Click += (_, _) => { try { Process.Start(new ProcessStartInfo("explorer.exe", AppContext.BaseDirectory) { UseShellExecute = true }); } catch { } };
+        btnOpenLog.Click += (_, _) => { try { if (File.Exists(AppPaths.LogFile)) Process.Start(new ProcessStartInfo("notepad.exe", AppPaths.LogFile) { UseShellExecute = true }); } catch { } };
+        btnClear.Click += (_, _) => _txtLog.Clear();
+        top.Controls.AddRange(new Control[] { btnOpenFolder, btnOpenLog, btnClear, lblLogPath });
+        _txtLog = new TextBox
+        {
+            Dock = DockStyle.Fill,
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Both,
+            WordWrap = false,
+            Font = new Font("Consolas", 9f),
+            BackColor = Color.FromArgb(20, 26, 36),
+            ForeColor = Color.FromArgb(225, 232, 242)
+        };
+        page.Controls.Add(_txtLog);
+        page.Controls.Add(top);
+        return page;
+    }
+
+    private TabPage BuildSettingsTab()
+    {
+        var page = new TabPage("Settings") { BackColor = Color.FromArgb(245, 247, 251), Padding = new Padding(10), AutoScroll = true };
+        var panel = new Panel { Dock = DockStyle.Top, Height = 660, BackColor = Color.White, Padding = new Padding(16) };
+        int y = 14;
+
+        Label AddLabel(string text, int x, int yy, int w = 190) => new() { Text = text, Location = new Point(x, yy), Size = new Size(w, 24), ForeColor = Color.FromArgb(65, 80, 100) };
+        TextBox AddTextBox(string value, int x, int yy, int w)
+        {
+            var t = new TextBox { Text = value, Location = new Point(x, yy), Width = w };
+            panel.Controls.Add(t);
+            return t;
+        }
+        NumericUpDown AddNum(decimal value, decimal min, decimal max, int x, int yy, int w, int decimals = 0)
+        {
+            var n = new NumericUpDown { Minimum = min, Maximum = max, Value = Math.Clamp(value, min, max), Location = new Point(x, yy), Width = w, DecimalPlaces = decimals, Increment = decimals > 0 ? 0.25m : 1m };
+            panel.Controls.Add(n);
+            return n;
+        }
+        void AddRow(string caption, Control control, int x = 16, int captionWidth = 200)
+        {
+            var lbl = AddLabel(caption, x, y + 3, captionWidth);
+            panel.Controls.Add(lbl);
+            control.Location = new Point(x + captionWidth + 6, y);
+            if (!panel.Controls.Contains(control)) panel.Controls.Add(control);
+            y += 34;
+        }
+
+        var section1 = new Label { Text = "Connection & Game Launch", Font = new Font("Segoe UI", 10f, FontStyle.Bold), ForeColor = Color.FromArgb(24, 38, 62), Location = new Point(16, y), AutoSize = true };
+        panel.Controls.Add(section1); y += 28;
+
+        _txtWorkerPath = new TextBox { Text = _settings.WorkerPath, Width = 520 };
+        var btnBrowseWorker = new Button { Text = "Browse...", Width = 80, Height = 25, Location = new Point(740, y) };
+        btnBrowseWorker.Click += (_, _) =>
+        {
+            using var d = new OpenFileDialog { Filter = "Executable (*.exe)|*.exe|All files (*.*)|*.*" };
+            if (d.ShowDialog(this) == DialogResult.OK) _txtWorkerPath.Text = d.FileName;
+        };
+        panel.Controls.Add(btnBrowseWorker);
+        AddRow("PCFishFrida.exe path:", _txtWorkerPath, 16, 200);
+
+        _txtGameExePath = new TextBox { Text = _settings.GameExePath, Width = 520 };
+        var btnBrowseGame = new Button { Text = "Browse...", Width = 80, Height = 25, Location = new Point(740, y) };
+        btnBrowseGame.Click += (_, _) =>
+        {
+            using var d = new OpenFileDialog { Filter = "PCFish.exe|PCFish.exe|Executable (*.exe)|*.exe|All files (*.*)|*.*" };
+            if (d.ShowDialog(this) == DialogResult.OK) _txtGameExePath.Text = d.FileName;
+        };
+        panel.Controls.Add(btnBrowseGame);
+        AddRow("PCFish.exe path (optional):", _txtGameExePath, 16, 200);
+
+        _numWorkerPort = AddNum(_settings.WorkerPort, 1024, 65535, 222, y, 100);
+        panel.Controls.Add(AddLabel("Frida worker TCP port:", 16, y + 3, 200)); y += 34;
+
+        _txtAppId = AddTextBox(_settings.SteamAppId, 222, y, 120);
+        panel.Controls.Add(AddLabel("Steam App ID:", 16, y + 3, 200)); y += 34;
+
+        _chkLaunchSteam = new CheckBox { Text = "Launch PC Fish through Steam if not running (waits for 60s Frida grace)", Checked = _settings.LaunchGameViaSteam, AutoSize = true, Location = new Point(16, y) };
+        panel.Controls.Add(_chkLaunchSteam); y += 28;
+        _chkCloseAfter = new CheckBox { Text = "Close PC Fish after each cycle", Checked = _settings.CloseGameAfterCycle, AutoSize = true, Location = new Point(16, y) };
+        panel.Controls.Add(_chkCloseAfter); y += 28;
+        _chkFetchOnStart = new CheckBox { Text = "Fetch Steam prices on startup (one session) and refresh price locks", Checked = _settings.PriceFetchOnStartup, AutoSize = true, Location = new Point(16, y) };
+        panel.Controls.Add(_chkFetchOnStart); y += 28;
+        _chkProtectS1 = new CheckBox { Text = "Protect S1 recipe fish", Checked = _settings.ProtectSeason1Recipes, AutoSize = true, Location = new Point(16, y) };
+        _chkProtectS2 = new CheckBox { Text = "Protect S2 recipe fish", Checked = _settings.ProtectSeason2Recipes, AutoSize = true, Location = new Point(196, y) };
+        _chkProtectS3 = new CheckBox { Text = "Protect S3 (current) recipe fish", Checked = _settings.ProtectSeason3Recipes, AutoSize = true, Location = new Point(376, y) };
+        panel.Controls.AddRange(new Control[] { _chkProtectS1, _chkProtectS2, _chkProtectS3 }); y += 28;
+        _chkDryRun = new CheckBox { Text = "Dry-Run (log planned actions only; do not send BREED/MERGE to game)", Checked = _settings.DryRun, AutoSize = true, ForeColor = Color.FromArgb(150, 70, 0), Location = new Point(16, y) };
+        panel.Controls.Add(_chkDryRun); y += 38;
+
+        var section2 = new Label { Text = "Scheduling & Safety", Font = new Font("Segoe UI", 10f, FontStyle.Bold), ForeColor = Color.FromArgb(24, 38, 62), Location = new Point(16, y), AutoSize = true };
+        panel.Controls.Add(section2); y += 28;
+
+        _numMinDelay = AddNum(_settings.MinDelayMinutes, 1, 1440, 222, y, 90);
+        _numMaxDelay = AddNum(_settings.MaxDelayMinutes, 1, 1440, 330, y, 90);
+        panel.Controls.Add(AddLabel("Random delay (minutes):  min", 16, y + 3, 200)); panel.Controls.Add(AddLabel("max", 312, y + 3, 40)); y += 34;
+
+        _numPriceLock = AddNum(_settings.PriceLockUsd, 0, 100000, 222, y, 100, 2);
+        panel.Controls.Add(AddLabel("Price lock threshold (USD):", 16, y + 3, 200)); y += 34;
+
+        _numConnectAttempts = AddNum(_settings.RetryConnectAttempts, 1, 20, 222, y, 80);
+        _numConnectDelay = AddNum(_settings.RetryConnectDelaySeconds, 1, 600, 400, y, 80);
+        panel.Controls.Add(AddLabel("Connect retries / delay (s):", 16, y + 3, 200)); panel.Controls.Add(AddLabel("delay", 312, y + 3, 60)); y += 34;
+
+        _numActionAttempts = AddNum(_settings.RetryActionAttempts, 0, 10, 222, y, 80);
+        _numActionDelay = AddNum(_settings.RetryActionDelaySeconds, 1, 600, 400, y, 80);
+        panel.Controls.Add(AddLabel("Action retries / delay (s):", 16, y + 3, 200)); panel.Controls.Add(AddLabel("delay", 312, y + 3, 60)); y += 34;
+
+        _numActionInterval = AddNum(_settings.ActionIntervalSeconds, 0, 600, 222, y, 90);
+        panel.Controls.Add(AddLabel("Min seconds between actions:", 16, y + 3, 200)); y += 34;
+
+        _numMaxBreeds = AddNum(_settings.MaxBreedsPerCycle, 0, 200, 222, y, 90);
+        _numMaxMerges = AddNum(_settings.MaxMergesPerCycle, 0, 200, 400, y, 90);
+        panel.Controls.Add(AddLabel("Max breeds / cycle:", 16, y + 3, 200)); panel.Controls.Add(AddLabel("max merges", 320, y + 3, 90)); y += 40;
+
+        var btnSave = new Button
+        {
+            Text = "Save Settings",
+            Location = new Point(16, y),
+            Size = new Size(150, 36),
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(46, 160, 67),
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            Cursor = Cursors.Hand
+        };
+        btnSave.Click += (_, _) => SaveSettingsFromUi();
+        panel.Controls.Add(btnSave);
+        _lblSettingsSave = new Label { AutoSize = true, Location = new Point(180, y + 8), ForeColor = Color.FromArgb(70, 90, 110) };
+        panel.Controls.Add(_lblSettingsSave);
+        y += 50;
+
+        _lblFiles = new Label
+        {
+            AutoSize = false,
+            Bounds = new Rectangle(16, y, 1100, 110),
+            ForeColor = Color.FromArgb(90, 104, 124),
+            Text = $"Data files folder: {AppContext.BaseDirectory}\r\nSettings: {AppPaths.SettingsFile}\r\nPrice cache: {AppPaths.PriceCacheFile}\r\nSeasonal protected: {AppPaths.SeasonalFile}\r\nLog: {AppPaths.LogFile}\r\nEvents/History: {AppPaths.EventsFile} / {AppPaths.HistoryFile}"
+        };
+        panel.Controls.Add(_lblFiles);
+        page.Controls.Add(panel);
+        return page;
+    }
+
+    private static DataGridView CreateGrid()
+    {
+        var g = new DataGridView
+        {
+            Dock = DockStyle.Fill,
+            ReadOnly = true,
+            AllowUserToAddRows = false,
+            AllowUserToDeleteRows = false,
+            AllowUserToResizeRows = false,
+            RowHeadersVisible = false,
+            BackgroundColor = Color.White,
+            BorderStyle = BorderStyle.FixedSingle,
+            AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+            SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+            MultiSelect = false,
+            EnableHeadersVisualStyles = false,
+            ColumnHeadersHeight = 34,
+            RowTemplate = { Height = 26 },
+            AutoGenerateColumns = false
+        };
+        g.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(232, 238, 247);
+        g.ColumnHeadersDefaultCellStyle.ForeColor = Color.FromArgb(24, 38, 62);
+        g.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+        g.DefaultCellStyle.SelectionBackColor = Color.FromArgb(214, 228, 248);
+        g.DefaultCellStyle.SelectionForeColor = Color.FromArgb(15, 25, 40);
+        g.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(248, 250, 253);
+        g.EnableHeadersVisualStyles = false;
+        return g;
+    }
+
+    private static void AddColumns(DataGridView grid, (string prop, string header, int width)[] cols)
+    {
+        foreach (var (prop, header, width) in cols)
+        {
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = prop,
+                HeaderText = header,
+                Name = prop,
+                FillWeight = width,
+                MinimumWidth = 60,
+                SortMode = DataGridViewColumnSortMode.Automatic
+            });
+        }
+    }
+
+    private void WireEvents()
+    {
+        _btnStart.Click += (_, _) =>
+        {
+            try { SaveSettingsFromUi(silent: true); } catch { }
+            _engine.StartAuto();
+            UpdateDashboard();
+        };
+        _btnStop.Click += (_, _) => { _engine.StopAuto(); UpdateDashboard(); };
+        _btnRunNow.Click += (_, _) => { _engine.TriggerRunNow(); UpdateDashboard(); };
+        _btnFetch.Click += async (_, _) => await RunManualPriceFetchAsync();
+        _btnFetchMarket.Click += async (_, _) => await RunManualPriceFetchAsync();
+
+        _txtSearch.TextChanged += (_, _) => ApplyInventoryFilter();
+        _cmbFilter.SelectedIndexChanged += (_, _) => ApplyInventoryFilter();
+
+        Logger.LineWritten += OnLogLine;
+        _engine.DataChanged += () => UiThread(RefreshAllData);
+        _engine.StatusChanged += () => UiThread(UpdateDashboard);
+        _engine.AutoRunningChanged += _ => UiThread(UpdateDashboard);
+        _engine.Worker.TickReceived += _ => {  };
+
+        _uiTimer.Tick += (_, _) => UpdateDashboard();
+        _uiTimer.Start();
+    }
+
+    private async Task RunManualPriceFetchAsync()
+    {
+        try
+        {
+            Logger.Write("UI: manual 'Fetch Steam Prices' clicked.");
+            await _engine.FetchPricesManualAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.Write("UI: manual price fetch error: " + ex.Message);
+        }
+        UiThread(() => { RefreshMarketGrid(); RefreshAllData(); UpdateDashboard(); });
+    }
+
+    private void SaveSettingsFromUi(bool silent = false)
+    {
+        _settings.WorkerPath = _txtWorkerPath.Text.Trim();
+        _settings.GameExePath = _txtGameExePath.Text.Trim();
+        _settings.WorkerPort = (int)_numWorkerPort.Value;
+        _settings.SteamAppId = string.IsNullOrWhiteSpace(_txtAppId.Text) ? "4842670" : _txtAppId.Text.Trim();
+        _settings.LaunchGameViaSteam = _chkLaunchSteam.Checked;
+        _settings.CloseGameAfterCycle = _chkCloseAfter.Checked;
+        _settings.PriceFetchOnStartup = _chkFetchOnStart.Checked;
+        _settings.ProtectSeason1Recipes = _chkProtectS1.Checked;
+        _settings.ProtectSeason2Recipes = _chkProtectS2.Checked;
+        _settings.ProtectSeason3Recipes = _chkProtectS3.Checked;
+        _settings.DryRun = _chkDryRun.Checked;
+        _settings.MinDelayMinutes = (int)_numMinDelay.Value;
+        _settings.MaxDelayMinutes = (int)_numMaxDelay.Value;
+        if (_settings.MaxDelayMinutes < _settings.MinDelayMinutes) _settings.MaxDelayMinutes = _settings.MinDelayMinutes;
+        _settings.PriceLockUsd = _numPriceLock.Value;
+        _settings.RetryConnectAttempts = (int)_numConnectAttempts.Value;
+        _settings.RetryConnectDelaySeconds = (int)_numConnectDelay.Value;
+        _settings.RetryActionAttempts = (int)_numActionAttempts.Value;
+        _settings.RetryActionDelaySeconds = (int)_numActionDelay.Value;
+        _settings.ActionIntervalSeconds = (int)_numActionInterval.Value;
+        _settings.MaxBreedsPerCycle = (int)_numMaxBreeds.Value;
+        _settings.MaxMergesPerCycle = (int)_numMaxMerges.Value;
+        _settings.Normalize();
+        SettingsStore.Save(_settings);
+        _lblSettingsSave.Text = $"Settings saved at {DateTime.Now:HH:mm:ss} (price threshold ${_settings.PriceLockUsd:0.00})";
+        if (!silent)
+        {
+            Logger.Write($"SETTINGS: saved | worker={_settings.WorkerPath} | game={_settings.GameExePath} | port={_settings.WorkerPort} | interval={_settings.MinDelayMinutes}-{_settings.MaxDelayMinutes} min | priceLock=${_settings.PriceLockUsd:0.00} | launchSteam={_settings.LaunchGameViaSteam} | closeAfter={_settings.CloseGameAfterCycle} | dryRun={_settings.DryRun}");
+            RefreshAllData();
+            UpdateDashboard();
+        }
+    }
+
+    private void OnLogLine(string line)
+    {
+        if (IsDisposed) return;
+        try
+        {
+            BeginInvoke(new Action(() =>
+            {
+                if (_txtLog == null || _txtLog.IsDisposed) return;
+                if (_txtLog.TextLength > 1_500_000) _txtLog.Text = _txtLog.Text[^800_000..];
+                _txtLog.AppendText(line + Environment.NewLine);
+            }));
+        }
+        catch { }
+    }
+
+    private void UiThread(Action action)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        try
+        {
+            if (InvokeRequired) BeginInvoke(action);
+            else action();
+        }
+        catch { }
+    }
+
+    private void RefreshAllData()
+    {
+        if (_initializing && !IsHandleCreated) return;
+        var fish = _engine.LastFish.ToList();
+        var rows = new List<FishRow>(fish.Count);
+        foreach (var f in fish)
+        {
+            var r = _protection.Evaluate(f, includePrice: true);
+            string price = _protection.TryGetQuote(f.ty, f.Grade, out var q) ? $"${q.PriceUsd:0.00}" : "N/A";
+            string status;
+            if (r.Restricted) status = "RESTRICTED";
+            else if (r.BasicBlocked) status = "Basic (ignored)";
+            else if (f.lk) status = "Locked";
+            else if (f.pl) status = "Placed in tank";
+            else if (f.bc > 0) status = "BreedReady?";
+            else status = "Exhausted (bc=0)";
+
+            bool cooldownOk = true;
+            string cooldownText = "";
+            if (!string.IsNullOrWhiteSpace(f.nx))
+            {
+                cooldownText = f.nx!;
+                var next = TryParseNextTime(f.nx);
+                if (next.HasValue)
+                {
+                    if (next.Value > DateTime.Now) { cooldownOk = false; cooldownText = $"{f.nx} (cooldown)"; }
+                    else cooldownText = $"{f.nx} (ready)";
+                }
+                else { cooldownOk = false; cooldownText = $"{f.nx} (unparsed)"; }
+            }
+            bool eligibleBreed = !r.Restricted && !r.BasicBlocked && f.Tier is >= 1 and <= 3 && f.Grade is >= 1 and <= 4 && f.bc > 0 && !f.lk && !f.pl && cooldownOk;
+            bool eligibleMerge = !r.Restricted && !r.BasicBlocked && f.Tier is >= 1 and <= 3 && f.Grade is >= 1 and <= 4 && f.bc == 0 && !f.lk && !f.pl;
+            if (!r.Restricted && !r.BasicBlocked)
+            {
+                if (f.lk) status = "Locked";
+                else if (f.pl) status = "Placed in tank";
+                else if (f.bc > 0) status = cooldownOk ? "Breed eligible" : "Cooldown";
+                else status = "Merge eligible (bc=0)";
+            }
+
+            rows.Add(new FishRow
+            {
+                Id = f.id,
+                ShortId = f.ShortId,
+                Type = f.ty,
+                Name = f.Name,
+                TierNum = f.Tier,
+                Tier = $"{f.TierName} ({f.Tier})",
+                StarNum = f.Grade,
+                Stars = $"{f.Grade}★ {f.StarsText}",
+                Breed = $"{f.bc}/{f.bm}",
+                BreedCount = f.bc,
+                BreedMax = f.bm,
+                Status = status,
+                MarketUsd = price,
+                Protection = r.Reasons.Count > 0 ? string.Join("; ", r.Reasons) : "",
+                Cooldown = cooldownText,
+                IsRestricted = r.Restricted,
+                IsEligibleBreed = eligibleBreed,
+                IsEligibleMerge = eligibleMerge,
+                SearchText = $"{f.id} {f.ShortId} {f.ty} {f.Name} {f.TierName} {f.Grade} {r.ReasonText}".ToLowerInvariant()
+            });
+        }
+        _allRows = rows.OrderByDescending(r => r.TierNum).ThenByDescending(r => r.StarNum).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.ShortId).ToList();
+        ApplyInventoryFilter();
+        RefreshRestrictedGrid();
+        RefreshMarketGrid();
+        RefreshDashboardCounts();
+    }
+
+    private static DateTime? TryParseNextTime(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        string s = raw.Trim();
+        if (DateTime.TryParseExact(s, "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var utc))
+            return utc.ToLocalTime();
+        if (DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var dto))
+            return dto.LocalDateTime;
+        return null;
+    }
+
+    private void ApplyInventoryFilter()
+    {
+        if (_gridAll == null || _gridAll.IsDisposed) return;
+        string search = (_txtSearch.Text ?? "").Trim().ToLowerInvariant();
+        int filter = _cmbFilter.SelectedIndex;
+        IEnumerable<FishRow> q = _allRows;
+        if (search.Length > 0) q = q.Where(r => r.SearchText.Contains(search, StringComparison.OrdinalIgnoreCase));
+        q = filter switch
+        {
+            1 => q.Where(r => r.IsEligibleBreed),
+            2 => q.Where(r => r.IsEligibleMerge),
+            3 => q.Where(r => r.IsRestricted),
+            4 => q.Where(r => r.BreedCount > 0),
+            5 => q.Where(r => r.BreedCount == 0),
+            6 => q.Where(r => r.Status.Contains("Cooldown", StringComparison.OrdinalIgnoreCase) || r.Status.Contains("Locked", StringComparison.OrdinalIgnoreCase) || r.Status.Contains("Placed", StringComparison.OrdinalIgnoreCase)),
+            _ => q
+        };
+        var list = q.ToList();
+        _gridAll.DataSource = new BindingList<FishRow>(list);
+        int restricted = _allRows.Count(r => r.IsRestricted);
+        int breed = _allRows.Count(r => r.IsEligibleBreed);
+        int merge = _allRows.Count(r => r.IsEligibleMerge);
+        _lblInventorySummary.Text = $"Total: {_allRows.Count} | Shown: {list.Count} | Breed-eligible: {breed} | Merge-eligible: {merge} | Restricted: {restricted}";
+    }
+
+    private void RefreshRestrictedGrid()
+    {
+        if (_gridRestricted == null || _gridRestricted.IsDisposed) return;
+        var list = _allRows.Where(r => r.IsRestricted).OrderBy(r => r.TierNum).ThenByDescending(r => r.StarNum).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        _gridRestricted.DataSource = new BindingList<FishRow>(list);
+    }
+
+    private void RefreshMarketGrid()
+    {
+        if (_gridPrices == null || _gridPrices.IsDisposed) return;
+        var cache = _protection.Cache;
+        var rows = new List<PriceRow>();
+        if (cache?.Items != null)
+        {
+            foreach (var q in cache.Items.OrderByDescending(x => x.PriceUsd))
+            {
+                rows.Add(new PriceRow
+                {
+                    Type = string.IsNullOrWhiteSpace(q.Type) ? "(unmatched)" : q.Type,
+                    Name = q.Name,
+                    Stars = q.Stars > 0 ? $"{q.Stars}★" : "—",
+                    PriceUsd = $"${q.PriceUsd:0.00}",
+                    Locked = q.PriceUsd > _settings.PriceLockUsd ? $"YES (> ${_settings.PriceLockUsd:0.00})" : "no",
+                    PriceText = q.PriceText,
+                    HashName = q.HashName
+                });
+            }
+        }
+        _gridPrices.DataSource = new BindingList<PriceRow>(rows);
+        int locked = _protection.GetLockedQuotes().Count;
+        if (cache != null)
+        {
+            _lblMarketStatus.Text = $"Steam prices (USD): {cache.Items.Count} quotes saved | last fetched {cache.FetchedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss} | above ${_settings.PriceLockUsd:0.00}: {locked} price-locked items";
+            _lblMarketSummary.Text = $"Source: Steam Community Market, appid {PriceFetcher.SteamAppId}, currency USD. " +
+                                     $"Locked items (price > ${_settings.PriceLockUsd:0.00}) are treated as restricted and are never bred or merged automatically. " +
+                                     $"Fetch status: {_engine.LastPriceFetchMessage}";
+        }
+        else
+        {
+            _lblMarketStatus.Text = $"Steam prices (USD): no price cache yet. Threshold: ${_settings.PriceLockUsd:0.00}";
+            _lblMarketSummary.Text = "Click 'Fetch Steam Prices (USD)' to fetch all market quotes in one session. " +
+                                     $"Fetch status: {_engine.LastPriceFetchMessage}";
+        }
+        _btnFetchMarket.Enabled = !_engine.IsPriceFetching;
+        _btnFetch.Enabled = !_engine.IsPriceFetching;
+        _btnFetch.Text = _engine.IsPriceFetching ? "Fetching..." : "Fetch Steam Prices";
+        _btnFetchMarket.Text = _engine.IsPriceFetching ? "Fetching Steam prices..." : "Fetch Steam Prices (USD)";
+    }
+
+    private void LoadSeasonalView()
+    {
+        try
+        {
+            SeasonalWatchFile? file = null;
+            if (File.Exists(AppPaths.SeasonalFile))
+            {
+                file = JsonSerializer.Deserialize<SeasonalWatchFile>(File.ReadAllText(AppPaths.SeasonalFile), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            }
+            file ??= Catalog.BuildSeasonalWatchFile();
+            var rows = file.SeasonalFishTypes.Select(f => new SeasonalRow
+            {
+                Code = f.Code,
+                Name = f.Name,
+                Tier = $"{f.TierName} ({f.Tier})",
+                Season = f.Season,
+                Role = f.Role,
+                Purpose = f.Purpose
+            }).ToList();
+            _gridSeasonal.DataSource = new BindingList<SeasonalRow>(rows);
+            var sb = new StringBuilder();
+            sb.AppendLine($"Saved seasonal protected data: {AppPaths.SeasonalFile}");
+            sb.AppendLine($"Protected type codes ({Catalog.SeasonalProtectedTypes.Count}): {string.Join(", ", Catalog.SeasonalProtectedTypes.OrderBy(x => x))}");
+            foreach (var r in file.Recipes.OrderBy(x => x.Season).ThenBy(x => x.Target))
+            {
+                sb.AppendLine($"[S{r.Season}] {r.TargetName} ({r.Target}): {r.IngredientsByGrade}");
+            }
+            _txtRecipes.Text = sb.ToString();
+        }
+        catch (Exception ex)
+        {
+            _txtRecipes.Text = "Failed to load seasonal watch data: " + ex.Message;
+        }
+    }
+
+    private void RefreshDashboardCounts()
+    {
+        if (_lblCounts == null || _lblCounts.IsDisposed) return;
+        var fish = _engine.LastFish;
+        _lblCounts.Text = $"Total fish: {fish.Count} | Restricted: {_allRows.Count(r => r.IsRestricted)} | Breed-eligible: {_allRows.Count(r => r.IsEligibleBreed)} | Merge-eligible: {_allRows.Count(r => r.IsEligibleMerge)} | Basic: {fish.Count(f => f.Tier <= 0)}";
+        int restricted = _allRows.Count(r => r.IsRestricted);
+        _lblProtected.Text = $"{restricted} fish currently in RESTRICTED inventory (Legendary/Mythic/5★/seasonal/recipe/price-locked)";
+    }
+
+    private void UpdateInventoryDetail()
+    {
+        if (_gridAll?.CurrentRow?.DataBoundItem is not FishRow row) return;
+        var fish = _engine.LastFish.FirstOrDefault(f => f.id == row.Id);
+        var detail = Controls.Find("lblInventoryDetail", true).FirstOrDefault() as Label;
+        if (detail == null) return;
+        if (fish == null) { detail.Text = "Select a fish to see full details."; return; }
+        detail.Text = $"Selected: id={fish.id} | {fish.Name} [{fish.ty}] | {fish.TierName} ({fish.Tier}) | {fish.Grade}★ {fish.StarsText} | BreedCount={fish.bc}/{fish.bm} | Placed={fish.pl} | Locked={fish.lk} | NextBreed={fish.nx ?? "ready"} | Market={row.MarketUsd} | {row.Protection}";
+    }
+
+    private void GridAll_CellFormatting(object? sender, DataGridViewCellFormattingEventArgs e)
+    {
+        if (e.RowIndex < 0 || e.RowIndex >= _gridAll.Rows.Count) return;
+        if (_gridAll.Rows[e.RowIndex].DataBoundItem is not FishRow row) return;
+        var colName = _gridAll.Columns[e.ColumnIndex].Name;
+        if (colName == "Protection")
+        {
+            if (row.IsRestricted) { e.CellStyle!.ForeColor = Color.FromArgb(175, 35, 35); e.CellStyle.Font = new Font("Segoe UI", 9f, FontStyle.Bold); }
+        }
+        else if (colName == "Status")
+        {
+            if (row.IsRestricted) e.CellStyle!.ForeColor = Color.FromArgb(175, 35, 35);
+            else if (row.IsEligibleBreed || row.IsEligibleMerge) e.CellStyle!.ForeColor = Color.FromArgb(20, 120, 60);
+            else e.CellStyle!.ForeColor = Color.FromArgb(85, 96, 112);
+        }
+        else if (colName == "Tier" && row.TierNum >= 4)
+        {
+            e.CellStyle!.ForeColor = Color.FromArgb(120, 70, 170);
+            e.CellStyle.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+        }
+        else if (colName == "Stars" && row.StarNum >= 5)
+        {
+            e.CellStyle!.ForeColor = Color.FromArgb(190, 100, 0);
+            e.CellStyle.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+        }
+    }
+
+    private void UpdateDashboard()
+    {
+        if (_lblStatus == null || _lblStatus.IsDisposed) return;
+        string state = _engine.CycleInProgress ? "Running cycle" : (_engine.AutoRunning ? "Auto running (scheduled)" : "Stopped");
+        if (_engine.IsPriceFetching) state += " | price fetch running";
+        _lblStatus.Text = state;
+        _lblPhase.Text = _engine.Phase;
+        var w = _engine.Worker;
+        _lblConnection.Text = w.IsConnected
+            ? $"Connected (worker {Path.GetFileName(w.WorkerPath)}, 127.0.0.1:{_settings.WorkerPort}, minInterval={w.MinIntervalSeconds}s)"
+            : $"Not connected (worker port {_settings.WorkerPort}; launched when cycle runs)";
+        _lblCycle.Text = $"#{_engine.CycleNumber} | Last breeds={_engine.LastCycleBreeds}, last merges={_engine.LastCycleMerges}";
+        if (_engine.NextRunAt.HasValue)
+        {
+            var remain = _engine.NextRunAt.Value - DateTime.Now;
+            if (remain < TimeSpan.Zero) remain = TimeSpan.Zero;
+            _lblNextRun.Text = $"{_engine.NextRunAt:yyyy-MM-dd HH:mm:ss} (in {remain:mm\\:ss}) | random interval {_settings.MinDelayMinutes}-{_settings.MaxDelayMinutes} min";
+            _stripNext.Text = $"Next run: {_engine.NextRunAt:HH:mm:ss} (in {remain:mm\\:ss})";
+        }
+        else
+        {
+            _lblNextRun.Text = _engine.CycleInProgress ? "Cycle running..." : "Not scheduled";
+            _stripNext.Text = "Next run: —";
+        }
+        _lblHearts.Text = _engine.LastCharge >= 0 ? $"{_engine.LastCharge} / 5 hearts" + (_engine.LastState?.secToHeart > 0 ? $" (next heart ~{_engine.LastState.secToHeart}s)" : "") : "—";
+        _lblPrice.Text = _engine.LastPriceFetchMessage;
+        _lblLastCycle.Text = $"Cycle #{_engine.CycleNumber}: breeds={_engine.LastCycleBreeds}, merges={_engine.LastCycleMerges}, status={(_engine.CycleInProgress ? "running" : "completed")}";
+        _lblDryRun.Text = _settings.DryRun ? "DRY-RUN ENABLED — no real BREED/MERGE commands are sent." : "LIVE — real BREED/MERGE commands enabled by rules.";
+
+        _btnStart.Enabled = !_engine.AutoRunning;
+        _btnStop.Enabled = _engine.AutoRunning;
+        _btnRunNow.Enabled = !_engine.CycleInProgress;
+        _btnFetch.Enabled = !_engine.IsPriceFetching;
+        _btnFetch.Text = _engine.IsPriceFetching ? "Fetching..." : "Fetch Steam Prices";
+        _stripStatus.Text = $"Status: {state} | Phase: {_engine.Phase} | Hearts: {(_engine.LastCharge >= 0 ? _engine.LastCharge.ToString() : "—")}";
+        _stripPrice.Text = _protection.Cache != null
+            ? $"Prices: {_protection.Cache.Items.Count} quotes | locked>{_settings.PriceLockUsd:0.00}: {_protection.GetLockedQuotes().Count}"
+            : $"Prices: no cache (lock>${_settings.PriceLockUsd:0.00})";
+        RefreshDashboardCounts();
+    }
+}
