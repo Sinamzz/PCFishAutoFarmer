@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Text;
 using System.Text.Json;
 
@@ -104,6 +105,24 @@ public static class AppPaths
         foreach (var p in new[] { @"C:\Program Files (x86)\Steam\steam.exe", @"C:\Program Files\Steam\steam.exe" })
             if (File.Exists(p)) return p;
         return null;
+    }
+}
+
+public static class AppIcon
+{
+    private static Icon? _cached;
+
+    public static Icon? Get()
+    {
+        if (_cached != null) return _cached;
+        try
+        {
+            string path = Environment.ProcessPath ?? System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName ?? "";
+            if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+                _cached = Icon.ExtractAssociatedIcon(path);
+        }
+        catch { }
+        return _cached;
     }
 }
 

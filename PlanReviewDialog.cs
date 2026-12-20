@@ -24,7 +24,8 @@ public sealed class PlanReviewDialog : Form
         _plan = plan;
         _ct = ct;
 
-        Text = $"Dry-Run Plan Review — Cycle #{plan.Cycle}";
+        Text = $"Dry-Run Plan Review - Cycle #{plan.Cycle}";
+        Icon = AppIcon.Get();
         StartPosition = FormStartPosition.CenterParent;
         ClientSize = new Size(1020, 620);
         MinimumSize = new Size(840, 500);
@@ -33,6 +34,12 @@ public sealed class PlanReviewDialog : Form
         ShowInTaskbar = false;
 
         BuildUi();
+        if (L.IsFa)
+        {
+            RightToLeft = RightToLeft.Yes;
+            RightToLeftLayout = true;
+        }
+        L.LocalizeTree(this);
 
         Shown += (_, _) =>
         {

@@ -9,8 +9,9 @@
     <AssemblyName>PCFishAutoFarmer</AssemblyName>
     <RootNamespace>PCFishAutoFarmer</RootNamespace>
     <LangVersion>latest</LangVersion>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <AssemblyTitle>PCFish Auto Farmer</AssemblyTitle>
     <Description>Automation assistant for PC FISH: Taskbar Aquarium</Description>
     <Authors>Sina</Authors>

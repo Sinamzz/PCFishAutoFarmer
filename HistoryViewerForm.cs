@@ -8,11 +8,13 @@ public sealed class HistoryViewerForm : Form
 {
     private readonly FlowLayoutPanel _flow;
 
-    public HistoryViewerForm()
+    public HistoryViewerForm(int? hours = 24)
     {
-        var events = HistoryStore.LoadLastHours(24);
+        var events = HistoryStore.LoadHistory(hours);
         var previous = HistoryStore.LoadSeenState();
         var viewedAtUtc = DateTimeOffset.UtcNow;
+        var seenSet = new HashSet<string>(previous?.SeenKeys ?? new List<string>(), StringComparer.Ordinal);
+        bool legacySeen = previous != null && (previous.SeenKeys == null || previous.SeenKeys.Count == 0) && previous.LastViewedUtc > DateTimeOffset.MinValue;
 
         int breedCount = 0, mergeCount = 0, newCount = 0;
         var rows = new List<(HistoryEvent Ev, bool IsNew)>();
@@ -20,27 +22,34 @@ public sealed class HistoryViewerForm : Form
         {
             if (ev.IsBreed) breedCount++;
             else if (ev.IsMerge) mergeCount++;
-            bool isNew = previous == null || ev.Timestamp.ToUniversalTime() > previous.LastViewedUtc.ToUniversalTime();
+            bool isNew = !seenSet.Contains(ev.Key) &&
+                         !(legacySeen && ev.Timestamp.ToUniversalTime() <= previous!.LastViewedUtc.ToUniversalTime());
             if (isNew) newCount++;
             rows.Add((ev, isNew));
+            if (!string.IsNullOrEmpty(ev.Key)) seenSet.Add(ev.Key);
         }
         int seenCount = events.Count - newCount;
-        HistoryStore.SaveSeenState(viewedAtUtc);
-        Logger.Write($"HISTORY VIEW: last 24h -> {breedCount} breed(s), {mergeCount} merge(s); new (bold)={newCount}, seen earlier={seenCount}; marked shown entries as seen up to {viewedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}");
-        Logger.Event("history_viewed", new { breeds = breedCount, merges = mergeCount, newCount, seenEarlier = seenCount });
+        HistoryStore.SaveSeenState(viewedAtUtc, seenSet);
+        string rangeLog = hours.HasValue ? $"last {hours.Value}h" : "all history";
+        Logger.Write($"HISTORY VIEW: {rangeLog} -> {breedCount} breed(s), {mergeCount} merge(s); new (bold)={newCount}, seen earlier={seenCount}; marked shown entries as seen up to {viewedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}");
+        Logger.Event("history_viewed", new { hours = hours, breeds = breedCount, merges = mergeCount, newCount, seenEarlier = seenCount });
 
-        Text = "Breed & Merge History — Last 24 Hours";
+        string titleText = hours.HasValue
+            ? L.F("Breed & Merge History — Last {0} Hours", hours.Value)
+            : L.T("Breed & Merge History — All History");
+        Text = titleText;
         StartPosition = FormStartPosition.CenterParent;
         MinimumSize = new Size(920, 620);
         Size = new Size(1180, 800);
         BackColor = Color.FromArgb(244, 246, 250);
         Font = new Font("Segoe UI", 9f);
         ShowInTaskbar = false;
+        Icon = AppIcon.Get();
 
         var header = new Panel { Dock = DockStyle.Top, Height = 94, BackColor = Color.FromArgb(24, 38, 62) };
         header.Controls.Add(new Label
         {
-            Text = "Breed & Merge History — Last 24 Hours",
+            Text = titleText,
             ForeColor = Color.White,
             Font = new Font("Segoe UI", 15f, FontStyle.Bold),
             AutoSize = true,
@@ -54,10 +63,13 @@ public sealed class HistoryViewerForm : Form
             AutoSize = true,
             Location = new Point(24, 43)
         });
-        string lastView = previous == null ? "first time viewed" : previous.LastViewedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
+        string lastView = previous == null ? L.T("first time viewed") : previous.LastViewedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
+        string scopeText = hours.HasValue
+            ? L.F("Showing breeds and merges from the last {0} hour(s).", hours.Value)
+            : L.T("Showing every breed and merge recorded so far.");
         header.Controls.Add(new Label
         {
-            Text = $"Previous view: {lastView} — entries shown now are marked as seen for your next visit (newest first).",
+            Text = $"{scopeText}  ·  " + L.F("Previous view: {0} — entries shown now are marked as seen for your next visit (newest first).", lastView),
             ForeColor = Color.FromArgb(150, 184, 205),
             Font = new Font("Segoe UI", 8.8f),
             AutoSize = true,
@@ -65,7 +77,7 @@ public sealed class HistoryViewerForm : Form
         });
         var stats = new Label
         {
-            Text = $"Breeds: {breedCount}   ·   Merges: {mergeCount}\r\nNEW: {newCount}   ·   Seen: {seenCount}",
+            Text = L.F("Breeds: {0}   ·   Merges: {1}", breedCount, mergeCount) + "\r\n" + L.F("NEW: {0}   ·   Seen: {1}", newCount, seenCount),
             ForeColor = Color.FromArgb(255, 225, 173),
             Font = new Font("Segoe UI", 10f, FontStyle.Bold),
             AutoSize = false,
@@ -123,6 +135,12 @@ public sealed class HistoryViewerForm : Form
         Controls.Add(_flow);
         Controls.Add(footer);
         Controls.Add(header);
+        if (L.IsFa)
+        {
+            RightToLeft = RightToLeft.Yes;
+            RightToLeftLayout = true;
+        }
+        L.LocalizeTree(this);
         Shown += (_, _) => ResizeCards();
         Resize += (_, _) => ResizeCards();
     }
@@ -307,7 +325,7 @@ public sealed class HistoryCard : Panel
             using var pen = new Pen(ActionColor, 1.1f);
             g.DrawPath(pen, dp);
         }
-        string btnText = Expanded ? "Hide" : "Details";
+        string btnText = Expanded ? L.T("Hide") : L.T("Details");
         var bsz = TextRenderer.MeasureText(g, btnText, FButton, Size.Empty, TextFormatFlags.NoPadding);
         int bx = _detailsRect.X + (_detailsRect.Width - bsz.Width) / 2 - 5;
         int by = _detailsRect.Y + (_detailsRect.Height - bsz.Height) / 2;
@@ -369,8 +387,8 @@ public sealed class HistoryCard : Panel
         DrawGlyph(g, new Rectangle(x, y, 30, 52), "→");
         x += 36;
         var rChip = new Rectangle(x, y, Math.Max(220, Width - 18 - x), 52);
-        DrawFishChip(g, rChip, Event.ResultFish, $"RESULT OF {Event.Consumed.Count} MERGED FISH", PrimaryText, SecondaryText);
-        string summary = "Merged: " + BuildMergeSummary(Event.Consumed);
+        DrawFishChip(g, rChip, Event.ResultFish, L.F("RESULT OF {0} MERGED FISH", Event.Consumed.Count), PrimaryText, SecondaryText);
+        string summary = L.T("Merged: ") + BuildMergeSummary(Event.Consumed);
         TextRenderer.DrawText(g, summary, IsNew ? FSubBold : FSub, new Rectangle(20, 101, Width - 40, 19), SecondaryText,
             TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter);
     }
@@ -384,7 +402,7 @@ public sealed class HistoryCard : Panel
 
     private void PaintBreedDetails(Graphics g, int y)
     {
-        TextRenderer.DrawText(g, "PARENTS & OFFSPRING", FSection, new Point(20, y), IsNew ? ActionColor : SeenSub, TextFormatFlags.NoPadding);
+        TextRenderer.DrawText(g, L.T("PARENTS & OFFSPRING"), FSection, new Point(20, y), IsNew ? ActionColor : SeenSub, TextFormatFlags.NoPadding);
         y += 18;
         int sepW = 26;
         int colW = (Width - 40 - sepW * 2) / 3;
@@ -409,7 +427,7 @@ public sealed class HistoryCard : Panel
 
     private void PaintMergeDetails(Graphics g, int y)
     {
-        TextRenderer.DrawText(g, $"MERGED FISH ({Event.Consumed.Count})", FSection, new Point(20, y), IsNew ? ActionColor : SeenSub, TextFormatFlags.NoPadding);
+        TextRenderer.DrawText(g, L.F("MERGED FISH ({0})", Event.Consumed.Count), FSection, new Point(20, y), IsNew ? ActionColor : SeenSub, TextFormatFlags.NoPadding);
         y += 18;
         int n = Event.Consumed.Count;
         int rows = Math.Max(1, (n + 1) / 2);
@@ -430,7 +448,7 @@ public sealed class HistoryCard : Panel
             TextRenderer.DrawText(g, sub, FSub, new Rectangle(x + 32, yy + 17, colW - 32, 16), SecondaryText, flags);
         }
         y += rows * rowH + 12;
-        TextRenderer.DrawText(g, "RESULT FISH", FSection, new Point(20, y), IsNew ? ActionColor : SeenSub, TextFormatFlags.NoPadding);
+        TextRenderer.DrawText(g, L.T("RESULT FISH"), FSection, new Point(20, y), IsNew ? ActionColor : SeenSub, TextFormatFlags.NoPadding);
         y += 17;
         if (Event.ResultFish != null)
         {
@@ -448,7 +466,7 @@ public sealed class HistoryCard : Panel
         }
         else
         {
-            TextRenderer.DrawText(g, "No result fish recorded", FSub, new Point(20, y + 4), SecondaryText, TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, L.T("No result fish recorded"), FSub, new Point(20, y + 4), SecondaryText, TextFormatFlags.NoPadding);
             y += 24;
         }
         y += 6;
@@ -461,10 +479,11 @@ public sealed class HistoryCard : Panel
 
     private void DrawFishChip(Graphics g, Rectangle r, HistoryFish? fish, string caption, Color primary, Color secondary)
     {
+        caption = L.T(caption);
         if (fish == null)
         {
             TextRenderer.DrawText(g, caption, FCaption, new Point(r.X + 2, r.Y + 9), IsNew ? ActionColor : SeenSub, TextFormatFlags.NoPadding);
-            TextRenderer.DrawText(g, "Not recorded in history", FSub, new Rectangle(r.X + 2, r.Y + 24, r.Width - 4, 18), secondary,
+            TextRenderer.DrawText(g, L.T("Not recorded in history"), FSub, new Rectangle(r.X + 2, r.Y + 24, r.Width - 4, 18), secondary,
                 TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter);
             return;
         }
@@ -486,7 +505,7 @@ public sealed class HistoryCard : Panel
         TextRenderer.DrawText(g, caption, FCaption, new Point(r.X, r.Y), IsNew ? ActionColor : SeenSub, TextFormatFlags.NoPadding);
         if (fish == null)
         {
-            TextRenderer.DrawText(g, "Not recorded in history", FDetailName, new Rectangle(r.X, r.Y + 20, r.Width, 22), SecondaryText, flags);
+            TextRenderer.DrawText(g, L.T("Not recorded in history"), FDetailName, new Rectangle(r.X, r.Y + 20, r.Width, 22), SecondaryText, flags);
             return;
         }
         int icon = 48;

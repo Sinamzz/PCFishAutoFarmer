@@ -125,11 +125,15 @@ public sealed class AppSettings
     public int RetryConnectDelaySeconds { get; set; } = 10;
     public int RetryActionAttempts { get; set; } = 2;
     public int RetryActionDelaySeconds { get; set; } = 5;
+    public int ConnectionRecoveryGraceSeconds { get; set; } = 300;
+    public int MaxGameRestarts { get; set; } = 5;
     public int ActionIntervalSeconds { get; set; } = 60;
     public int MaxBreedsPerCycle { get; set; } = 25;
     public int MaxMergesPerCycle { get; set; } = 30;
     public int MaxActionsPerCycle { get; set; } = 60;
     public bool DryRun { get; set; } = false;
+    public int HistoryHours { get; set; } = 24;
+    public string Language { get; set; } = "en";
 
     public IReadOnlyList<string> EnabledRestrictionFactors()
     {
@@ -165,6 +169,10 @@ public sealed class AppSettings
         MaxBreedsPerCycle = Math.Clamp(MaxBreedsPerCycle, 0, 200);
         MaxMergesPerCycle = Math.Clamp(MaxMergesPerCycle, 0, 200);
         MaxActionsPerCycle = Math.Clamp(MaxActionsPerCycle, 1, 500);
+        HistoryHours = Math.Clamp(HistoryHours, 1, 8760);
+        ConnectionRecoveryGraceSeconds = Math.Clamp(ConnectionRecoveryGraceSeconds, 30, 3600);
+        MaxGameRestarts = Math.Clamp(MaxGameRestarts, 1, 20);
+        Language = string.Equals(Language, "fa", StringComparison.OrdinalIgnoreCase) ? "fa" : "en";
     }
 }
 

@@ -39,11 +39,13 @@ public sealed class HistoryEvent
     public string? Msg { get; set; }
     public bool Verified { get; set; }
     public string RequestId { get; set; } = "";
+    public string Key { get; set; } = "";
 }
 
 public sealed class HistorySeenState
 {
     public DateTimeOffset LastViewedUtc { get; set; } = DateTimeOffset.MinValue;
+    public List<string> SeenKeys { get; set; } = new();
 }
 
 public static class HistoryStore
@@ -54,13 +56,13 @@ public static class HistoryStore
         PropertyNameCaseInsensitive = true
     };
 
-    public static List<HistoryEvent> LoadLastHours(int hours)
+    public static List<HistoryEvent> LoadHistory(int? hours)
     {
         var list = new List<HistoryEvent>();
         try
         {
             if (!File.Exists(AppPaths.HistoryFile)) return list;
-            var cutoff = DateTimeOffset.Now.AddHours(-hours);
+            DateTimeOffset? cutoff = hours.HasValue ? DateTimeOffset.Now.AddHours(-hours.Value) : null;
             using var fs = new FileStream(AppPaths.HistoryFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var sr = new StreamReader(fs, Encoding.UTF8);
             string? line;
@@ -69,7 +71,7 @@ public static class HistoryStore
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 var ev = ParseLine(line);
                 if (ev == null) continue;
-                if (ev.Timestamp < cutoff) continue;
+                if (cutoff.HasValue && ev.Timestamp < cutoff.Value) continue;
                 list.Add(ev);
             }
         }
@@ -79,6 +81,8 @@ public static class HistoryStore
         }
         return list.OrderByDescending(e => e.Timestamp).ToList();
     }
+
+    public static List<HistoryEvent> LoadLastHours(int hours) => LoadHistory(hours);
 
     public static HistorySeenState? LoadSeenState()
     {
@@ -94,11 +98,11 @@ public static class HistoryStore
         }
     }
 
-    public static void SaveSeenState(DateTimeOffset viewedUpToUtc)
+    public static void SaveSeenState(DateTimeOffset viewedUpToUtc, IEnumerable<string> seenKeys)
     {
         try
         {
-            var state = new HistorySeenState { LastViewedUtc = viewedUpToUtc };
+            var state = new HistorySeenState { LastViewedUtc = viewedUpToUtc, SeenKeys = seenKeys.Where(k => !string.IsNullOrEmpty(k)).Distinct().ToList() };
             File.WriteAllText(AppPaths.HistorySeenFile, JsonSerializer.Serialize(state, StateJson), new UTF8Encoding(false));
         }
         catch (Exception ex)
@@ -154,12 +158,24 @@ public static class HistoryStore
                 }
                 ev.ResultFish = ReadFish(root, "resultFish");
             }
+            ev.Key = BuildKey(ev);
             return ev;
         }
         catch
         {
             return null;
         }
+    }
+
+    private static string BuildKey(HistoryEvent ev)
+    {
+        var ids = new List<string>();
+        if (ev.ParentA != null) ids.Add(ev.ParentA.Id);
+        if (ev.ParentB != null) ids.Add(ev.ParentB.Id);
+        if (ev.Child != null) ids.Add(ev.Child.Id);
+        foreach (var c in ev.Consumed) ids.Add(c.Id);
+        if (ev.ResultFish != null) ids.Add(ev.ResultFish.Id);
+        return $"{ev.Timestamp.UtcTicks}|{ev.Action}|{ev.RequestId}|{string.Join(",", ids)}";
     }
 
     private static HistoryFish? ReadFish(JsonElement root, string property)

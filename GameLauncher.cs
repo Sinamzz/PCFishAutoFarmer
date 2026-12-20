@@ -125,6 +125,78 @@ public static class GameLauncher
         return (true, launched, process, "");
     }
 
+    public static async Task<bool> RestartGameAsync(AppSettings settings, Action<string> log, CancellationToken ct)
+    {
+        try
+        {
+            var procs = Process.GetProcessesByName("PCFish");
+            if (procs.Length > 0)
+            {
+                log($"RECOVERY: closing PC Fish ({procs.Length} process(es)) for a clean relaunch...");
+                foreach (var p in procs) { try { p.CloseMainWindow(); } catch { } }
+                for (int i = 0; i < 12; i++)
+                {
+                    if (Process.GetProcessesByName("PCFish").Length == 0) break;
+                    await Task.Delay(500, ct).ConfigureAwait(false);
+                }
+                foreach (var p in Process.GetProcessesByName("PCFish"))
+                {
+                    try { p.Kill(entireProcessTree: true); } catch { }
+                }
+                await Task.Delay(1200, ct).ConfigureAwait(false);
+            }
+
+            log("RECOVERY: relaunching PC Fish through Steam...");
+            if (!LaunchViaSteam(settings.SteamAppId, log)) return false;
+
+            var deadline = DateTime.UtcNow.AddSeconds(120);
+            Process? process = null;
+            int lastLog = 0;
+            while (DateTime.UtcNow < deadline)
+            {
+                ct.ThrowIfCancellationRequested();
+                process = FindGameProcess();
+                if (process != null) break;
+                int elapsed = (int)(120 - (deadline - DateTime.UtcNow).TotalSeconds);
+                if (elapsed - lastLog >= 15)
+                {
+                    lastLog = elapsed;
+                    log($"RECOVERY: waiting for PCFish process after relaunch ({elapsed}s/120s)...");
+                }
+                await Task.Delay(1500, ct).ConfigureAwait(false);
+            }
+            if (process == null)
+            {
+                log("RECOVERY: PCFish process did not appear within 120s after relaunch.");
+                return false;
+            }
+
+            try
+            {
+                process.Refresh();
+                double age = (DateTime.Now - process.StartTime).TotalSeconds;
+                double wait = AttachGraceSeconds - age + 1.0;
+                if (wait > 0)
+                {
+                    log($"RECOVERY: PCFish PID={process.Id} is {age:0.0}s old; waiting {wait:0.0}s for the helper attach grace period...");
+                    await Task.Delay(TimeSpan.FromSeconds(wait), ct).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                log("RECOVERY: could not read relaunched game start time: " + ex.Message);
+            }
+            log("RECOVERY: PC Fish relaunched; retrying Frida connection.");
+            return true;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            log("RECOVERY: game restart failed: " + ex.Message);
+            return false;
+        }
+    }
+
     public static async Task CloseGameAsync(Action<string> log, CancellationToken ct)
     {
         try

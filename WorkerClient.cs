@@ -335,6 +335,19 @@ public sealed class WorkerClient : IDisposable
         _workerProcess = null;
     }
 
+    public void KillAllHelperProcesses()
+    {
+        try
+        {
+            foreach (var p in Process.GetProcessesByName("PCFishFrida"))
+            {
+                try { if (!p.HasExited) p.Kill(entireProcessTree: true); } catch { }
+            }
+        }
+        catch { }
+        _workerProcess = null;
+    }
+
     public void Dispose()
     {
         Disconnect();

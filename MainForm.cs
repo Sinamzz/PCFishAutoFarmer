@@ -78,6 +78,13 @@ public sealed class MainForm : Form
     private Label _lblMarketStatus = null!, _lblMarketSummary = null!;
 
     private TextBox _txtLog = null!;
+    private NumericUpDown _numHistoryHours = null!;
+    private Button _btnHistory = null!, _btnAllHistory = null!;
+    private ComboBox _cmbLanguage = null!;
+    private NumericUpDown _numRecoveryGrace = null!, _numMaxRestarts = null!;
+    private Panel _notifyPanel = null!;
+    private Label _lblNotify = null!;
+    private bool _switchingLanguage;
 
     private TextBox _txtWorkerPath = null!, _txtGameExePath = null!, _txtAppId = null!;
     private NumericUpDown _numWorkerPort = null!, _numMinDelay = null!, _numMaxDelay = null!, _numPriceLock = null!;
@@ -94,10 +101,12 @@ public sealed class MainForm : Form
     public MainForm()
     {
         _settings = SettingsStore.Load();
+        L.SetLanguage(_settings.Language);
         _protection = new ProtectionService(_settings);
         _engine = new AutomationEngine(_settings, _protection);
 
         Text = "PCFish Auto Farmer";
+        Icon = AppIcon.Get();
         MinimumSize = new Size(1080, 680);
         var work = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1366, 740);
         Size = new Size(
@@ -109,6 +118,7 @@ public sealed class MainForm : Form
 
         BuildUi();
         WireEvents();
+        ApplyLanguageLayout();
         Logger.Write("=== PCFish Auto Farmer GUI started ===");
         Logger.Write($"SETTINGS: file={AppPaths.SettingsFile} | worker={AppPaths.ResolveWorkerPath(_settings.WorkerPath)} | game={AppPaths.ResolveGameExePath(_settings.GameExePath)}");
         Logger.Write($"SETTINGS: interval={_settings.MinDelayMinutes}-{_settings.MaxDelayMinutes}min | delay range random | currency=USD | priceLock=${_settings.PriceLockUsd:0.00} | dryRun={_settings.DryRun}");
@@ -180,9 +190,109 @@ public sealed class MainForm : Form
         tabs.TabPages.Add(BuildLogsTab());
         tabs.TabPages.Add(BuildSettingsTab());
 
+        _notifyPanel = new Panel { Dock = DockStyle.Top, Height = 42, BackColor = Color.FromArgb(255, 243, 224), Visible = false, Padding = new Padding(12, 6, 12, 6) };
+        _lblNotify = new Label { Dock = DockStyle.Fill, ForeColor = Color.FromArgb(120, 60, 0), Font = new Font("Segoe UI", 9.3f, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+        var btnDismissNotify = new Button { Text = "Dismiss", Dock = DockStyle.Right, Width = 84, FlatStyle = FlatStyle.Flat, BackColor = Color.Transparent, ForeColor = Color.FromArgb(70, 60, 50), Cursor = Cursors.Hand };
+        btnDismissNotify.Click += (_, _) => { _notifyPanel.Visible = false; };
+        _notifyPanel.Controls.Add(_lblNotify);
+        _notifyPanel.Controls.Add(btnDismissNotify);
+
         Controls.Add(tabs);
+        Controls.Add(_notifyPanel);
         Controls.Add(header);
         Controls.Add(_statusStrip);
+    }
+
+    private void ApplyLanguageLayout()
+    {
+        if (L.IsFa)
+        {
+            RightToLeft = RightToLeft.Yes;
+            RightToLeftLayout = true;
+        }
+        else
+        {
+            RightToLeft = RightToLeft.No;
+            RightToLeftLayout = false;
+        }
+        L.LocalizeTree(this);
+        if (_txtLog != null) _txtLog.RightToLeft = RightToLeft.No;
+        if (_txtRecipes != null) _txtRecipes.RightToLeft = RightToLeft.No;
+        if (_txtWorkerPath != null) _txtWorkerPath.RightToLeft = RightToLeft.No;
+        if (_txtGameExePath != null) _txtGameExePath.RightToLeft = RightToLeft.No;
+        if (_txtAppId != null) _txtAppId.RightToLeft = RightToLeft.No;
+        if (_lblFiles != null) _lblFiles.RightToLeft = RightToLeft.No;
+    }
+
+    private string ReadLogTailForView(int maxLines = 400)
+    {
+        try
+        {
+            if (!File.Exists(AppPaths.LogFile)) return "";
+            using var fs = new FileStream(AppPaths.LogFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var sr = new StreamReader(fs, Encoding.UTF8);
+            var all = new List<string>();
+            string? line;
+            while ((line = sr.ReadLine()) != null) all.Add(line);
+            if (all.Count > maxLines) all = all.Skip(all.Count - maxLines).ToList();
+            return string.Join(Environment.NewLine, all) + Environment.NewLine;
+        }
+        catch { return ""; }
+    }
+
+    private void RebuildUiForLanguage()
+    {
+        if (_switchingLanguage) return;
+        _switchingLanguage = true;
+        try
+        {
+            L.SetLanguage(_settings.Language);
+            UnwireEvents();
+            SuspendLayout();
+            var old = Controls.Cast<Control>().ToList();
+            Controls.Clear();
+            foreach (var c in old) { try { c.Dispose(); } catch { } }
+            BuildUi();
+            WireEvents();
+            ApplyLanguageLayout();
+            if (_txtLog != null) _txtLog.Text = ReadLogTailForView();
+            LoadSeasonalView();
+            RefreshMarketGrid();
+            RefreshAllData();
+            UpdateDashboard();
+            ResumeLayout(true);
+        }
+        catch (Exception ex)
+        {
+            Logger.Write("LANGUAGE: rebuild error: " + ex.Message);
+        }
+        finally { _switchingLanguage = false; }
+    }
+
+    private void ShowNotification(string title, string message, bool error)
+    {
+        if (IsDisposed || _notifyPanel == null || _notifyPanel.IsDisposed) return;
+        string text = string.IsNullOrWhiteSpace(title) ? message : $"{title}: {message}";
+        _lblNotify.Text = text;
+        _notifyPanel.BackColor = error ? Color.FromArgb(253, 232, 232) : Color.FromArgb(226, 245, 233);
+        _lblNotify.ForeColor = error ? Color.FromArgb(140, 30, 30) : Color.FromArgb(25, 100, 55);
+        _notifyPanel.Visible = true;
+        _notifyPanel.BringToFront();
+    }
+
+    private void OnEngineNotification(string title, string message, bool error)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        try
+        {
+            BeginInvoke(new Action(() =>
+            {
+                ShowNotification(title, message, error);
+                try { System.Media.SystemSounds.Exclamation.Play(); } catch { }
+                if (error) { try { Activate(); } catch { } }
+            }));
+        }
+        catch { }
     }
 
     private static Button MakeHeaderButton(string text, Color back)
@@ -378,7 +488,8 @@ public sealed class MainForm : Form
         _gridPrices.CellFormatting += (s, e) =>
         {
             if (e.RowIndex >= 0 && e.ColumnIndex == _gridPrices.Columns["Locked"]!.Index &&
-                Convert.ToString(e.Value)?.StartsWith("YES", StringComparison.OrdinalIgnoreCase) == true)
+                _gridPrices.Rows[e.RowIndex].DataBoundItem is PriceRow pr &&
+                !string.IsNullOrEmpty(pr.Locked) && pr.Locked != L.T("no"))
             {
                 e.CellStyle!.ForeColor = Color.FromArgb(175, 35, 35);
                 e.CellStyle.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
@@ -392,32 +503,45 @@ public sealed class MainForm : Form
     private TabPage BuildLogsTab()
     {
         var page = new TabPage("Logs (English)") { BackColor = Color.FromArgb(245, 247, 251), Padding = new Padding(10) };
-        var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 38, WrapContents = false, BackColor = Color.White, Padding = new Padding(6, 4, 6, 4) };
-        var btnHistory = new Button
+        var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 40, WrapContents = false, BackColor = Color.White, Padding = new Padding(6, 4, 6, 4) };
+        _numHistoryHours = new NumericUpDown
         {
-            Text = "Last 24h History",
+            Minimum = 1,
+            Maximum = 8760,
+            Value = Math.Clamp(_settings.HistoryHours, 1, 8760),
+            Width = 62,
+            Margin = new Padding(2, 5, 2, 0)
+        };
+        _btnHistory = new Button
+        {
+            Text = L.F("Last {0}h History", (int)_numHistoryHours.Value),
             AutoSize = true,
             FlatStyle = FlatStyle.Flat,
             BackColor = Color.FromArgb(46, 110, 170),
             ForeColor = Color.White,
             Font = new Font("Segoe UI", 9f, FontStyle.Bold),
             Cursor = Cursors.Hand,
-            UseVisualStyleBackColor = false
+            UseVisualStyleBackColor = false,
+            Margin = new Padding(3, 0, 2, 0)
         };
-        btnHistory.FlatAppearance.BorderSize = 0;
-        btnHistory.Click += (_, _) =>
+        _btnHistory.FlatAppearance.BorderSize = 0;
+        var lblHistoryHours = new Label { Text = "hours", AutoSize = true, Margin = new Padding(2, 8, 6, 0), ForeColor = Color.FromArgb(70, 86, 106) };
+        _btnAllHistory = new Button
         {
-            try
-            {
-                using var dlg = new HistoryViewerForm();
-                dlg.ShowDialog(this);
-            }
-            catch (Exception ex)
-            {
-                Logger.Write("HISTORY VIEW: failed to open window: " + ex.Message);
-            }
+            Text = "All History",
+            AutoSize = true,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(232, 238, 247),
+            ForeColor = Color.FromArgb(24, 38, 62),
+            Cursor = Cursors.Hand,
+            Margin = new Padding(0, 0, 8, 0)
         };
-        _tips.SetToolTip(btnHistory, "Open the last 24 hours of breeds and merges with fish icons, merge colors and expandable details. Entries are marked as seen when you view them.");
+        _numHistoryHours.ValueChanged += (_, _) => _btnHistory.Text = L.F("Last {0}h History", (int)_numHistoryHours.Value);
+        _btnHistory.Click += (_, _) => OpenHistoryWindow((int)_numHistoryHours.Value);
+        _btnAllHistory.Click += (_, _) => OpenHistoryWindow(null);
+        _tips.SetToolTip(_btnHistory, "Open the breed and merge history for the number of past hours set in the box.");
+        _tips.SetToolTip(_numHistoryHours, "How many past hours to show in the history window (default: 24).");
+        _tips.SetToolTip(_btnAllHistory, "Open every breed and merge ever recorded (all history).");
         var btnOpenFolder = new Button { Text = "Open Log Folder", AutoSize = true, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(232, 238, 247) };
         var btnOpenLog = new Button { Text = "Open Log File", AutoSize = true, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(232, 238, 247) };
         var btnClear = new Button { Text = "Clear View", AutoSize = true, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(232, 238, 247) };
@@ -425,7 +549,7 @@ public sealed class MainForm : Form
         btnOpenFolder.Click += (_, _) => { try { Process.Start(new ProcessStartInfo("explorer.exe", AppContext.BaseDirectory) { UseShellExecute = true }); } catch { } };
         btnOpenLog.Click += (_, _) => { try { if (File.Exists(AppPaths.LogFile)) Process.Start(new ProcessStartInfo("notepad.exe", AppPaths.LogFile) { UseShellExecute = true }); } catch { } };
         btnClear.Click += (_, _) => _txtLog.Clear();
-        top.Controls.AddRange(new Control[] { btnHistory, btnOpenFolder, btnOpenLog, btnClear, lblLogPath });
+        top.Controls.AddRange(new Control[] { _btnHistory, _numHistoryHours, lblHistoryHours, _btnAllHistory, btnOpenFolder, btnOpenLog, btnClear, lblLogPath });
         _txtLog = new TextBox
         {
             Dock = DockStyle.Fill,
@@ -445,7 +569,7 @@ public sealed class MainForm : Form
     private TabPage BuildSettingsTab()
     {
         var page = new TabPage("Settings") { BackColor = Color.FromArgb(245, 247, 251), Padding = new Padding(10), AutoScroll = true };
-        var panel = new Panel { Dock = DockStyle.Top, Height = 840, BackColor = Color.White, Padding = new Padding(16) };
+        var panel = new Panel { Dock = DockStyle.Top, Height = 980, BackColor = Color.White, Padding = new Padding(16) };
         int y = 14;
 
         Label AddLabel(string text, int x, int yy, int w = 190) => new() { Text = text, Location = new Point(x, yy), Size = new Size(w, 24), ForeColor = Color.FromArgb(65, 80, 100) };
@@ -472,6 +596,13 @@ public sealed class MainForm : Form
 
         var section1 = new Label { Text = "Connection & Game Launch", Font = new Font("Segoe UI", 10f, FontStyle.Bold), ForeColor = Color.FromArgb(24, 38, 62), Location = new Point(16, y), AutoSize = true };
         panel.Controls.Add(section1); y += 28;
+
+        _cmbLanguage = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170 };
+        _cmbLanguage.Items.AddRange(new object[] { "English", "فارسی" });
+        _cmbLanguage.SelectedIndex = string.Equals(_settings.Language, "fa", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        AddRow("Language / زبان:", _cmbLanguage, 16, 200);
+        _tips.SetToolTip(_cmbLanguage, "Switch the interface language (English / فارسی) and click Save Settings. Persian uses a right-to-left layout. Logs stay English.");
+        y += 6;
 
         _txtWorkerPath = new TextBox { Text = _settings.WorkerPath, Width = 520 };
         var btnBrowseWorker = new Button { Text = "Browse...", Width = 80, Height = 25, Location = new Point(740, y) };
@@ -558,6 +689,10 @@ public sealed class MainForm : Form
         _numActionInterval = AddNum(_settings.ActionIntervalSeconds, 0, 600, 222, y, 90);
         panel.Controls.Add(AddLabel("Min seconds between actions:", 16, y + 3, 200)); y += 34;
 
+        _numRecoveryGrace = AddNum(_settings.ConnectionRecoveryGraceSeconds, 30, 3600, 222, y, 80);
+        _numMaxRestarts = AddNum(_settings.MaxGameRestarts, 1, 20, 400, y, 80);
+        panel.Controls.Add(AddLabel("Reconnect grace before game restart (s):", 16, y + 3, 200)); panel.Controls.Add(AddLabel("max restarts", 312, y + 3, 84)); y += 34;
+
         _numMaxBreeds = AddNum(_settings.MaxBreedsPerCycle, 0, 200, 222, y, 90);
         _numMaxMerges = AddNum(_settings.MaxMergesPerCycle, 0, 200, 400, y, 90);
         panel.Controls.Add(AddLabel("Max breeds / cycle:", 16, y + 3, 200)); panel.Controls.Add(AddLabel("max merges", 320, y + 3, 90)); y += 40;
@@ -584,7 +719,9 @@ public sealed class MainForm : Form
             AutoSize = false,
             Bounds = new Rectangle(16, y, 1100, 110),
             ForeColor = Color.FromArgb(90, 104, 124),
-            Text = $"Data files folder: {AppContext.BaseDirectory}\r\nSettings: {AppPaths.SettingsFile}\r\nPrice cache: {AppPaths.PriceCacheFile}\r\nSeasonal protected: {AppPaths.SeasonalFile}\r\nLog: {AppPaths.LogFile}\r\nEvents/History: {AppPaths.EventsFile} / {AppPaths.HistoryFile}"
+            Text = L.IsFa
+                ? $"پوشهٔ فایل‌های داده: {AppContext.BaseDirectory}\r\nSettings: {AppPaths.SettingsFile}\r\nPrice cache: {AppPaths.PriceCacheFile}\r\nSeasonal protected: {AppPaths.SeasonalFile}\r\nLog: {AppPaths.LogFile}\r\nEvents/History: {AppPaths.EventsFile} / {AppPaths.HistoryFile}"
+                : $"Data files folder: {AppContext.BaseDirectory}\r\nSettings: {AppPaths.SettingsFile}\r\nPrice cache: {AppPaths.PriceCacheFile}\r\nSeasonal protected: {AppPaths.SeasonalFile}\r\nLog: {AppPaths.LogFile}\r\nEvents/History: {AppPaths.EventsFile} / {AppPaths.HistoryFile}"
         };
         panel.Controls.Add(_lblFiles);
         page.Controls.Add(panel);
@@ -637,6 +774,27 @@ public sealed class MainForm : Form
         }
     }
 
+    private void OnEngineDataChanged() => UiThread(RefreshAllData);
+    private void OnEngineStatusChanged() => UiThread(UpdateDashboard);
+    private void OnEngineAutoRunningChanged(bool _) => UiThread(UpdateDashboard);
+    private void OnUiTimerTick(object? sender, EventArgs e) => UpdateDashboard();
+
+    private void UnwireEvents()
+    {
+        try
+        {
+            Logger.LineWritten -= OnLogLine;
+            _engine.PlanApprovalRequested -= ShowPlanReviewAsync;
+            _engine.NotificationRequested -= OnEngineNotification;
+            _engine.DataChanged -= OnEngineDataChanged;
+            _engine.StatusChanged -= OnEngineStatusChanged;
+            _engine.AutoRunningChanged -= OnEngineAutoRunningChanged;
+            _uiTimer.Tick -= OnUiTimerTick;
+            _uiTimer.Stop();
+        }
+        catch { }
+    }
+
     private void WireEvents()
     {
         _btnStart.Click += (_, _) =>
@@ -656,13 +814,31 @@ public sealed class MainForm : Form
 
         Logger.LineWritten += OnLogLine;
         _engine.PlanApprovalRequested += ShowPlanReviewAsync;
-        _engine.DataChanged += () => UiThread(RefreshAllData);
-        _engine.StatusChanged += () => UiThread(UpdateDashboard);
-        _engine.AutoRunningChanged += _ => UiThread(UpdateDashboard);
-        _engine.Worker.TickReceived += _ => {  };
+        _engine.NotificationRequested += OnEngineNotification;
+        _engine.DataChanged += OnEngineDataChanged;
+        _engine.StatusChanged += OnEngineStatusChanged;
+        _engine.AutoRunningChanged += OnEngineAutoRunningChanged;
 
-        _uiTimer.Tick += (_, _) => UpdateDashboard();
+        _uiTimer.Tick += OnUiTimerTick;
         _uiTimer.Start();
+    }
+
+    private void OpenHistoryWindow(int? hours)
+    {
+        try
+        {
+            if (hours.HasValue)
+            {
+                _settings.HistoryHours = Math.Clamp(hours.Value, 1, 8760);
+                SettingsStore.Save(_settings);
+            }
+            using var dlg = new HistoryViewerForm(hours);
+            dlg.ShowDialog(this);
+        }
+        catch (Exception ex)
+        {
+            Logger.Write("HISTORY VIEW: failed to open window: " + ex.Message);
+        }
     }
 
     private Task<bool> ShowPlanReviewAsync(DryRunPlan plan, CancellationToken ct)
@@ -741,16 +917,31 @@ public sealed class MainForm : Form
     {
         int above = _protection.Cache?.Items?.Count(q => q.PriceUsd > _settings.PriceLockUsd) ?? 0;
         string threshold = _settings.PriceLockUsd.ToString("0.00");
-        string msg = $"You are about to turn OFF price-lock protection for fish priced above ${threshold}.\r\n\r\n" +
-                     (above > 0 ? $"Right now {above} market item(s) are above ${threshold} and would stop being restricted because of price.\r\n\r\n" : "") +
-                     "Those fish can then be bred or merged automatically unless another enabled factor protects them (Legendary, Mythic, 5★, seasonal fish, recipe seasons).\r\n\r\n" +
-                     "Keep price protection ON unless you really mean to un-restrict $1+ fish.\r\n\r\nContinue and turn it OFF?";
-        var res = MessageBox.Show(this, msg, "Confirm un-restricting $1+ price-locked fish", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+        string msg;
+        string title;
+        if (L.IsFa)
+        {
+            title = "تأیید غیر Restrict کردن ماهی‌های Price-locked بالای $1";
+            msg = $"در حال خاموش کردن محافظت قیمتی (Price lock) برای ماهی‌های بالای ${threshold} هستی.\r\n\r\n" +
+                  (above > 0 ? $"الان {above} آیتم بازار بالای ${threshold} هستند و دیگر به‌خاطر قیمت Restricted نمی‌مانند.\r\n\r\n" : "") +
+                  "این ماهی‌ها ممکن است به‌صورت خودکار Breed یا Merge شوند مگر اینکه عامل فعال دیگری (Legendary، Mythic، 5★، فصلی، فصل‌های رسپی) محافظتشان کند.\r\n\r\n" +
+                  "محافظت قیمت را روشن نگه دار مگر اینکه واقعاً بخواهی ماهی‌های $1+ را آزاد کنی.\r\n\r\nخاموش شود؟";
+        }
+        else
+        {
+            title = "Confirm un-restricting $1+ price-locked fish";
+            msg = $"You are about to turn OFF price-lock protection for fish priced above ${threshold}.\r\n\r\n" +
+                  (above > 0 ? $"Right now {above} market item(s) are above ${threshold} and would stop being restricted because of price.\r\n\r\n" : "") +
+                  "Those fish can then be bred or merged automatically unless another enabled factor protects them (Legendary, Mythic, 5★, seasonal fish, recipe seasons).\r\n\r\n" +
+                  "Keep price protection ON unless you really mean to un-restrict $1+ fish.\r\n\r\nContinue and turn it OFF?";
+        }
+        var res = MessageBox.Show(this, msg, title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
         return res == DialogResult.Yes;
     }
 
     private void SaveSettingsFromUi(bool silent = false)
     {
+        string oldLanguage = _settings.Language;
         bool turningOffPrice = _settings.ProtectPriceLocked && !_chkProtectPrice.Checked;
         if (turningOffPrice && !_priceDisableConfirmed)
         {
@@ -767,11 +958,25 @@ public sealed class MainForm : Form
         decimal newThreshold = _numPriceLock.Value;
         if (_chkProtectPrice.Checked && newThreshold > 1.00m && newThreshold > _settings.PriceLockUsd)
         {
-            string msg = $"You are raising the price-lock threshold from ${_settings.PriceLockUsd:0.00} to ${newThreshold:0.00}.\r\n\r\n" +
-                         $"Fish priced between ${_settings.PriceLockUsd:0.00} and ${newThreshold:0.00} will no longer be restricted by price. Fish above ${newThreshold:0.00} stay restricted.\r\n\r\n" +
-                         "Keep the threshold at or below $1.00 so $1+ fish remain restricted as much as possible.\r\n\r\n" +
-                         $"Save threshold ${newThreshold:0.00} anyway?";
-            var confirm = MessageBox.Show(this, msg, "Confirm weakening price protection above $1.00", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            string title;
+            string msg;
+            if (L.IsFa)
+            {
+                title = "تأیید ضعیف‌تر کردن محافظت قیمت بالای $1.00";
+                msg = $"داری آستانهٔ Price lock را از ${_settings.PriceLockUsd:0.00} به ${newThreshold:0.00} بالا می‌بری.\r\n\r\n" +
+                      $"ماهی‌های بین ${_settings.PriceLockUsd:0.00} تا ${newThreshold:0.00} دیگر به‌خاطر قیمت Restricted نمی‌مانند. بالای ${newThreshold:0.00} همچنان Restricted می‌مانند.\r\n\r\n" +
+                      "آستانه را روی $1.00 یا کمتر نگه دار تا ماهی‌های $1+ تا حد امکان Restricted بمانند.\r\n\r\n" +
+                      $"آستانهٔ ${newThreshold:0.00} ذخیره شود؟";
+            }
+            else
+            {
+                title = "Confirm weakening price protection above $1.00";
+                msg = $"You are raising the price-lock threshold from ${_settings.PriceLockUsd:0.00} to ${newThreshold:0.00}.\r\n\r\n" +
+                      $"Fish priced between ${_settings.PriceLockUsd:0.00} and ${newThreshold:0.00} will no longer be restricted by price. Fish above ${newThreshold:0.00} stay restricted.\r\n\r\n" +
+                      "Keep the threshold at or below $1.00 so $1+ fish remain restricted as much as possible.\r\n\r\n" +
+                      $"Save threshold ${newThreshold:0.00} anyway?";
+            }
+            var confirm = MessageBox.Show(this, msg, title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
             if (confirm != DialogResult.Yes)
             {
                 _numPriceLock.Value = Math.Clamp(_settings.PriceLockUsd, _numPriceLock.Minimum, _numPriceLock.Maximum);
@@ -804,15 +1009,24 @@ public sealed class MainForm : Form
         _settings.RetryActionAttempts = (int)_numActionAttempts.Value;
         _settings.RetryActionDelaySeconds = (int)_numActionDelay.Value;
         _settings.ActionIntervalSeconds = (int)_numActionInterval.Value;
+        _settings.ConnectionRecoveryGraceSeconds = (int)_numRecoveryGrace.Value;
+        _settings.MaxGameRestarts = (int)_numMaxRestarts.Value;
+        _settings.Language = _cmbLanguage.SelectedIndex == 1 ? "fa" : "en";
         _settings.MaxBreedsPerCycle = (int)_numMaxBreeds.Value;
         _settings.MaxMergesPerCycle = (int)_numMaxMerges.Value;
         _settings.Normalize();
         SettingsStore.Save(_settings);
         _priceDisableConfirmed = false;
-        _lblSettingsSave.Text = $"Settings saved at {DateTime.Now:HH:mm:ss} (price threshold ${_settings.PriceLockUsd:0.00})";
+        if (!string.Equals(oldLanguage, _settings.Language, StringComparison.OrdinalIgnoreCase))
+        {
+            Logger.Write($"SETTINGS: language changed {oldLanguage} -> {_settings.Language}; rebuilding the interface.");
+            RebuildUiForLanguage();
+            return;
+        }
+        _lblSettingsSave.Text = L.F("Settings saved at {0} (price threshold ${1:0.00})", DateTime.Now.ToString("HH:mm:ss"), _settings.PriceLockUsd);
         if (!silent)
         {
-            Logger.Write($"SETTINGS: saved | worker={_settings.WorkerPath} | game={_settings.GameExePath} | port={_settings.WorkerPort} | interval={_settings.MinDelayMinutes}-{_settings.MaxDelayMinutes} min | priceLock=${_settings.PriceLockUsd:0.00} | priceProtection={(_settings.ProtectPriceLocked ? "ON" : "OFF")} | launchSteam={_settings.LaunchGameViaSteam} | closeAfter={_settings.CloseGameAfterCycle} | dryRun={_settings.DryRun} | factors=[{_settings.DescribeRestrictionFactors()}]");
+            Logger.Write($"SETTINGS: saved | worker={_settings.WorkerPath} | game={_settings.GameExePath} | port={_settings.WorkerPort} | interval={_settings.MinDelayMinutes}-{_settings.MaxDelayMinutes} min | priceLock=${_settings.PriceLockUsd:0.00} | priceProtection={(_settings.ProtectPriceLocked ? "ON" : "OFF")} | launchSteam={_settings.LaunchGameViaSteam} | closeAfter={_settings.CloseGameAfterCycle} | dryRun={_settings.DryRun} | recoveryGrace={_settings.ConnectionRecoveryGraceSeconds}s | maxRestarts={_settings.MaxGameRestarts} | language={_settings.Language} | factors=[{_settings.DescribeRestrictionFactors()}]");
             RefreshAllData();
             UpdateDashboard();
         }
@@ -869,10 +1083,10 @@ public sealed class MainForm : Form
                 var next = TryParseNextTime(f.nx);
                 if (next.HasValue)
                 {
-                    if (next.Value > DateTime.Now) { cooldownOk = false; cooldownText = $"{f.nx} (cooldown)"; }
-                    else cooldownText = $"{f.nx} (ready)";
+                    if (next.Value > DateTime.Now) { cooldownOk = false; cooldownText = $"{f.nx} ({L.T("cooldown")})"; }
+                    else cooldownText = $"{f.nx} ({L.T("ready")})";
                 }
-                else { cooldownOk = false; cooldownText = $"{f.nx} (unparsed)"; }
+                else { cooldownOk = false; cooldownText = $"{f.nx} ({L.T("unparsed")})"; }
             }
             bool baseEligible = !r.Restricted && !r.BasicBlocked && f.Tier >= Catalog.CommonTier && f.Grade is >= 1 and <= 5;
             bool eligibleBreed = baseEligible && f.bc > 0 && !f.lk && !f.pl && cooldownOk;
@@ -949,7 +1163,8 @@ public sealed class MainForm : Form
         int restricted = _allRows.Count(r => r.IsRestricted);
         int breed = _allRows.Count(r => r.IsEligibleBreed);
         int merge = _allRows.Count(r => r.IsEligibleMerge);
-        _lblInventorySummary.Text = $"Total: {_allRows.Count} | Shown: {list.Count} | Breed-eligible: {breed} | Merge-eligible: {merge} | Restricted: {restricted}";
+        _lblInventorySummary.Text = L.F("Total: {0} | Shown: {1} | Breed-eligible: {2} | Merge-eligible: {3} | Restricted: {4}",
+            _allRows.Count, list.Count, breed, merge, restricted);
     }
 
     private void RefreshRestrictedGrid()
@@ -975,8 +1190,10 @@ public sealed class MainForm : Form
                     Stars = q.Stars > 0 ? $"{q.Stars}★" : "—",
                     PriceUsd = $"${q.PriceUsd:0.00}",
                     Locked = q.PriceUsd > _settings.PriceLockUsd
-                        ? (_settings.ProtectPriceLocked ? $"YES (> ${_settings.PriceLockUsd:0.00})" : "above threshold — protection OFF")
-                        : "no",
+                        ? (_settings.ProtectPriceLocked
+                            ? L.F("YES (> ${0:0.00})", _settings.PriceLockUsd)
+                            : L.T("above threshold — protection OFF"))
+                        : L.T("no"),
                     PriceText = q.PriceText,
                     HashName = q.HashName
                 });
@@ -986,21 +1203,24 @@ public sealed class MainForm : Form
         int locked = _protection.GetLockedQuotes().Count;
         if (cache != null)
         {
-            _lblMarketStatus.Text = $"Steam prices (USD): {cache.Items.Count} quotes saved | last fetched {cache.FetchedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss} | above ${_settings.PriceLockUsd:0.00}: {locked} | price protection: {(_settings.ProtectPriceLocked ? "ON (restricted)" : "OFF (not restricted by price)")}";
-            _lblMarketSummary.Text = $"Source: Steam Community Market, appid {PriceFetcher.SteamAppId}, currency USD. " +
-                                     $"Price protection is {(_settings.ProtectPriceLocked ? "ON" : "OFF")}: items above ${_settings.PriceLockUsd:0.00} are treated as restricted only while it is enabled. " +
-                                     $"Fetch status: {_engine.LastPriceFetchMessage}";
+            string protText = _settings.ProtectPriceLocked ? L.T("ON (restricted)") : L.T("OFF (not restricted by price)");
+            _lblMarketStatus.Text = L.F("Steam prices (USD): {0} quotes saved | last fetched {1} | above ${2:0.00}: {3} | price protection: {4}",
+                cache.Items.Count, cache.FetchedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"), _settings.PriceLockUsd, locked, protText);
+            _lblMarketSummary.Text = L.F("Source: Steam Community Market, appid {0}, currency USD. ", PriceFetcher.SteamAppId) +
+                                     L.F("Price protection is {0}: items above ${1:0.00} are treated as restricted only while it is enabled. ",
+                                         _settings.ProtectPriceLocked ? L.T("ON") : L.T("OFF"), _settings.PriceLockUsd) +
+                                     L.F("Fetch status: {0}", _engine.LastPriceFetchMessage);
         }
         else
         {
-            _lblMarketStatus.Text = $"Steam prices (USD): no price cache yet. Threshold: ${_settings.PriceLockUsd:0.00}";
-            _lblMarketSummary.Text = "Click 'Fetch Steam Prices (USD)' to fetch all market quotes in one session. " +
-                                     $"Fetch status: {_engine.LastPriceFetchMessage}";
+            _lblMarketStatus.Text = L.F("Steam prices (USD): no price cache yet. Threshold: ${0:0.00}", _settings.PriceLockUsd);
+            _lblMarketSummary.Text = L.T("Click 'Fetch Steam Prices (USD)' to fetch all market quotes in one session. ") +
+                                     L.F("Fetch status: {0}", _engine.LastPriceFetchMessage);
         }
         _btnFetchMarket.Enabled = !_engine.IsPriceFetching;
         _btnFetch.Enabled = !_engine.IsPriceFetching;
-        _btnFetch.Text = _engine.IsPriceFetching ? "Fetching..." : "Fetch Steam Prices";
-        _btnFetchMarket.Text = _engine.IsPriceFetching ? "Fetching Steam prices..." : "Fetch Steam Prices (USD)";
+        _btnFetch.Text = _engine.IsPriceFetching ? L.T("Fetching...") : L.T("Fetch Steam Prices");
+        _btnFetchMarket.Text = _engine.IsPriceFetching ? L.T("Fetching Steam prices...") : L.T("Fetch Steam Prices (USD)");
     }
 
     private void LoadSeasonalView()
@@ -1042,9 +1262,10 @@ public sealed class MainForm : Form
     {
         if (_lblCounts == null || _lblCounts.IsDisposed) return;
         var fish = _engine.LastFish;
-        _lblCounts.Text = $"Total fish: {fish.Count} | Restricted: {_allRows.Count(r => r.IsRestricted)} | Breed-eligible: {_allRows.Count(r => r.IsEligibleBreed)} | Merge-eligible: {_allRows.Count(r => r.IsEligibleMerge)} | Basic: {fish.Count(f => f.Tier <= 0)}";
+        _lblCounts.Text = L.F("Total fish: {0} | Restricted: {1} | Breed-eligible: {2} | Merge-eligible: {3} | Basic: {4}",
+            fish.Count, _allRows.Count(r => r.IsRestricted), _allRows.Count(r => r.IsEligibleBreed), _allRows.Count(r => r.IsEligibleMerge), fish.Count(f => f.Tier <= 0));
         int restricted = _allRows.Count(r => r.IsRestricted);
-        _lblProtected.Text = $"{restricted} fish currently in RESTRICTED inventory (enabled factors: {_settings.DescribeRestrictionFactors()})";
+        _lblProtected.Text = L.F("{0} fish currently in RESTRICTED inventory (enabled factors: {1})", restricted, _settings.DescribeRestrictionFactors());
     }
 
     private void UpdateInventoryDetail()
@@ -1053,8 +1274,9 @@ public sealed class MainForm : Form
         var fish = _engine.LastFish.FirstOrDefault(f => f.id == row.Id);
         var detail = Controls.Find("lblInventoryDetail", true).FirstOrDefault() as Label;
         if (detail == null) return;
-        if (fish == null) { detail.Text = "Select a fish to see full details."; return; }
-        detail.Text = $"Selected: id={fish.id} | {fish.Name} [{fish.ty}] | {fish.TierName} ({fish.Tier}) | {fish.Grade}★ {fish.StarsText} | BreedCount={fish.bc}/{fish.bm} | Placed={fish.pl} | Locked={fish.lk} | NextBreed={fish.nx ?? "ready"} | Market={row.MarketUsd} | {row.Protection}";
+        if (fish == null) { detail.Text = L.T("Select a fish to see full details."); return; }
+        detail.Text = L.F("Selected: id={0} | {1} [{2}] | {3} ({4}) | {5}★ {6} | BreedCount={7}/{8} | Placed={9} | Locked={10} | NextBreed={11} | Market={12} | {13}",
+            fish.id, fish.Name, fish.ty, fish.TierName, fish.Tier, fish.Grade, fish.StarsText, fish.bc, fish.bm, fish.pl, fish.lk, fish.nx ?? L.T("ready"), row.MarketUsd, row.Protection);
     }
 
     private void GridAll_CellFormatting(object? sender, DataGridViewCellFormattingEventArgs e)
@@ -1071,6 +1293,11 @@ public sealed class MainForm : Form
             if (row.IsRestricted) e.CellStyle!.ForeColor = Color.FromArgb(175, 35, 35);
             else if (row.IsEligibleBreed || row.IsEligibleMerge) e.CellStyle!.ForeColor = Color.FromArgb(20, 120, 60);
             else e.CellStyle!.ForeColor = Color.FromArgb(85, 96, 112);
+            if (L.IsFa && e.Value is string st)
+            {
+                e.Value = L.T(st);
+                e.FormattingApplied = true;
+            }
         }
         else if (colName == "Tier" && row.TierNum >= 4)
         {
@@ -1087,41 +1314,47 @@ public sealed class MainForm : Form
     private void UpdateDashboard()
     {
         if (_lblStatus == null || _lblStatus.IsDisposed) return;
-        string state = _engine.CycleInProgress ? "Running cycle" : (_engine.AutoRunning ? "Auto running (scheduled)" : "Stopped");
-        if (_engine.IsPriceFetching) state += " | price fetch running";
+        string state = _engine.CycleInProgress ? L.T("Running cycle") : (_engine.AutoRunning ? L.T("Auto running (scheduled)") : L.T("Stopped"));
+        if (_engine.IsPriceFetching) state += L.T(" | price fetch running");
         _lblStatus.Text = state;
-        _lblPhase.Text = _engine.Phase;
+        _lblPhase.Text = L.T(_engine.Phase);
         var w = _engine.Worker;
         _lblConnection.Text = w.IsConnected
-            ? $"Connected (worker {Path.GetFileName(w.WorkerPath)}, 127.0.0.1:{_settings.WorkerPort}, minInterval={w.MinIntervalSeconds}s)"
-            : $"Not connected (worker port {_settings.WorkerPort}; launched when cycle runs)";
-        _lblCycle.Text = $"#{_engine.CycleNumber} | Last breeds={_engine.LastCycleBreeds}, last merges={_engine.LastCycleMerges}";
+            ? L.F("Connected (worker {0}, 127.0.0.1:{1}, minInterval={2}s)", Path.GetFileName(w.WorkerPath), _settings.WorkerPort, w.MinIntervalSeconds)
+            : L.F("Not connected (worker port {0}; launched when cycle runs)", _settings.WorkerPort);
+        _lblCycle.Text = L.F("#{0} | Last breeds={1}, last merges={2}", _engine.CycleNumber, _engine.LastCycleBreeds, _engine.LastCycleMerges);
         if (_engine.NextRunAt.HasValue)
         {
             var remain = _engine.NextRunAt.Value - DateTime.Now;
             if (remain < TimeSpan.Zero) remain = TimeSpan.Zero;
-            _lblNextRun.Text = $"{_engine.NextRunAt:yyyy-MM-dd HH:mm:ss} (in {remain:mm\\:ss}) | random interval {_settings.MinDelayMinutes}-{_settings.MaxDelayMinutes} min | click 'Skip Wait & Run' to start now";
-            _stripNext.Text = $"Next run: {_engine.NextRunAt:HH:mm:ss} (in {remain:mm\\:ss})";
+            _lblNextRun.Text = L.F("{0:yyyy-MM-dd HH:mm:ss} (in {1:mm\\:ss}) | random interval {2}-{3} min | click 'Skip Wait & Run' to start now",
+                _engine.NextRunAt.Value, remain, _settings.MinDelayMinutes, _settings.MaxDelayMinutes);
+            _stripNext.Text = L.F("Next run: {0:HH:mm:ss} (in {1:mm\\:ss})", _engine.NextRunAt.Value, remain);
         }
         else
         {
-            _lblNextRun.Text = _engine.CycleInProgress ? "Cycle running..." : "Not scheduled";
-            _stripNext.Text = "Next run: —";
+            _lblNextRun.Text = _engine.CycleInProgress ? L.T("Cycle running...") : L.T("Not scheduled");
+            _stripNext.Text = L.T("Next run: —");
         }
-        _lblHearts.Text = _engine.LastCharge >= 0 ? $"{_engine.LastCharge} / 5 hearts" + (_engine.LastState?.secToHeart > 0 ? $" (next heart ~{_engine.LastState.secToHeart}s)" : "") : "—";
-        _lblPrice.Text = $"{_engine.LastPriceFetchMessage} | price protection: {(_settings.ProtectPriceLocked ? "ON" : "OFF")}";
-        _lblLastCycle.Text = $"Cycle #{_engine.CycleNumber}: breeds={_engine.LastCycleBreeds}, merges={_engine.LastCycleMerges}, status={(_engine.CycleInProgress ? "running" : "completed")}";
-        _lblDryRun.Text = _settings.DryRun ? "DRY-RUN ENABLED — plan review window opens each cycle; no real BREED/MERGE commands are sent." : "LIVE — real BREED/MERGE commands enabled by rules.";
+        _lblHearts.Text = _engine.LastCharge >= 0
+            ? L.F("{0} / 5 hearts", _engine.LastCharge) + (_engine.LastState?.secToHeart > 0 ? L.F(" (next heart ~{0}s)", _engine.LastState.secToHeart) : "")
+            : "—";
+        _lblPrice.Text = _engine.LastPriceFetchMessage + L.F(" | price protection: {0}", _settings.ProtectPriceLocked ? L.T("ON") : L.T("OFF"));
+        _lblLastCycle.Text = L.F("Cycle #{0}: breeds={1}, merges={2}, status={3}", _engine.CycleNumber, _engine.LastCycleBreeds, _engine.LastCycleMerges,
+            _engine.CycleInProgress ? L.T("running") : L.T("completed"));
+        _lblDryRun.Text = _settings.DryRun
+            ? L.T("DRY-RUN ENABLED — plan review window opens each cycle; no real BREED/MERGE commands are sent.")
+            : L.T("LIVE — real BREED/MERGE commands enabled by rules.");
 
         _btnStart.Enabled = !_engine.CycleInProgress;
         _btnStop.Enabled = _engine.AutoRunning;
         _btnRunNow.Enabled = !_engine.CycleInProgress;
         _btnFetch.Enabled = !_engine.IsPriceFetching;
-        _btnFetch.Text = _engine.IsPriceFetching ? "Fetching..." : "Fetch Steam Prices";
-        _stripStatus.Text = $"Status: {state} | Phase: {_engine.Phase} | Hearts: {(_engine.LastCharge >= 0 ? _engine.LastCharge.ToString() : "—")}";
+        _btnFetch.Text = _engine.IsPriceFetching ? L.T("Fetching...") : L.T("Fetch Steam Prices");
+        _stripStatus.Text = L.F("Status: {0} | Phase: {1} | Hearts: {2}", state, L.T(_engine.Phase), _engine.LastCharge >= 0 ? _engine.LastCharge.ToString() : "—");
         _stripPrice.Text = _protection.Cache != null
-            ? $"Prices: {_protection.Cache.Items.Count} quotes | above ${_settings.PriceLockUsd:0.00}: {_protection.GetLockedQuotes().Count} | priceProt: {(_settings.ProtectPriceLocked ? "ON" : "OFF")}"
-            : $"Prices: no cache (threshold ${_settings.PriceLockUsd:0.00}, priceProt {(_settings.ProtectPriceLocked ? "ON" : "OFF")})";
+            ? L.F("Prices: {0} quotes | above ${1:0.00}: {2} | priceProt: {3}", _protection.Cache.Items.Count, _settings.PriceLockUsd, _protection.GetLockedQuotes().Count, _settings.ProtectPriceLocked ? L.T("ON") : L.T("OFF"))
+            : L.F("Prices: no cache (threshold ${0:0.00}, priceProt {1})", _settings.PriceLockUsd, _settings.ProtectPriceLocked ? L.T("ON") : L.T("OFF"));
         RefreshDashboardCounts();
     }
 }

@@ -35,6 +35,15 @@ public sealed class AutomationEngine : IDisposable
     private bool _isPriceFetching;
     private bool _disposed;
     private DryRunPlan? _currentPlan;
+    private DateTime? _connectionFailureSinceUtc;
+    private int _gameRestartCount;
+    private volatile bool _gaveUpConnection;
+    private volatile bool _pendingImmediateRecovery;
+    private bool _stateCheckFailedInCycle;
+    private const int RecoveryRetrySeconds = 15;
+
+    public bool HasGivenUpConnection => _gaveUpConnection;
+    public int GameRestartCount => _gameRestartCount;
 
     public AppSettings Settings => _settings;
     public ProtectionService Protection { get; }
@@ -59,6 +68,7 @@ public sealed class AutomationEngine : IDisposable
     public event Action? StatusChanged;
     public event Action<bool>? AutoRunningChanged;
     public event Func<DryRunPlan, CancellationToken, Task<bool>>? PlanApprovalRequested;
+    public event Action<string, string, bool>? NotificationRequested;
 
     public DryRunPlan? CurrentPlan => _currentPlan;
 
@@ -162,6 +172,10 @@ public sealed class AutomationEngine : IDisposable
             return;
         }
         try { while (_wakeSignal.Wait(0)) { } } catch { }
+        _gaveUpConnection = false;
+        _connectionFailureSinceUtc = null;
+        _gameRestartCount = 0;
+        _pendingImmediateRecovery = false;
         _autoRunning = true;
         _nextRunAt = null;
         _loopCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
@@ -213,7 +227,20 @@ public sealed class AutomationEngine : IDisposable
             while (!ct.IsCancellationRequested)
             {
                 await RunCycleGuardedAsync(ct).ConfigureAwait(false);
-                if (ct.IsCancellationRequested) break;
+                if (ct.IsCancellationRequested || _gaveUpConnection || !_autoRunning) break;
+
+                if (_pendingImmediateRecovery)
+                {
+                    _pendingImmediateRecovery = false;
+                    _nextRunAt = DateTime.Now;
+                    _status = "Waiting";
+                    _phase = "Idle";
+                    Logger.Write("SCHEDULE: connection problem detected during the cycle -> starting recovery attempt immediately.");
+                    StatusChanged?.Invoke();
+                    await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
+                    _nextRunAt = null;
+                    continue;
+                }
 
                 int min = Math.Max(1, _settings.MinDelayMinutes);
                 int max = Math.Max(min, _settings.MaxDelayMinutes);
@@ -341,9 +368,99 @@ public sealed class AutomationEngine : IDisposable
         StatusChanged?.Invoke();
     }
 
+    private async Task<BridgeMessage?> TryAcquireReadyStateAsync(CancellationToken ct)
+    {
+        bool connected = await ConnectWithRetriesAsync(ct).ConfigureAwait(false);
+        if (!connected) return null;
+        Logger.Write($"STATE REFRESH: cycle #{_cycleNumber} is due -> reading fresh inventory from the game (manual changes between intervals are picked up)...");
+        var st = await WaitForReadyStateAsync(ct).ConfigureAwait(false);
+        if (st == null || !st.ok) return null;
+        return st;
+    }
+
+    private async Task<BridgeMessage?> ConnectWithRecoveryAsync(CancellationToken ct)
+    {
+        int grace = Math.Max(30, _settings.ConnectionRecoveryGraceSeconds);
+        int maxRestarts = Math.Max(1, _settings.MaxGameRestarts);
+        while (!ct.IsCancellationRequested)
+        {
+            var st = await TryAcquireReadyStateAsync(ct).ConfigureAwait(false);
+            if (st != null)
+            {
+                if (_connectionFailureSinceUtc != null || _gameRestartCount > 0)
+                {
+                    Logger.Write($"CONNECTION RECOVERED: Frida/game link is healthy again (game restarts used during this outage={_gameRestartCount}).");
+                    Logger.Event("connection_recovered", new { restartsUsed = _gameRestartCount });
+                    NotificationRequested?.Invoke(L.T("Connection restored"), L.T("Connection to Frida and the game was restored. Auto continues."), false);
+                }
+                _connectionFailureSinceUtc = null;
+                _gameRestartCount = 0;
+                _stateCheckFailedInCycle = false;
+                StatusChanged?.Invoke();
+                return st;
+            }
+
+            if (_connectionFailureSinceUtc == null)
+            {
+                _connectionFailureSinceUtc = DateTime.UtcNow;
+                Logger.Write($"CONNECTION LOST: could not reach Frida/game after retries. Watchdog will close and relaunch the game if still disconnected after {grace}s (max {maxRestarts} game restarts).");
+                Logger.Event("connection_lost", new { graceSeconds = grace, maxRestarts });
+            }
+
+            var elapsed = DateTime.UtcNow - _connectionFailureSinceUtc.Value;
+            if (elapsed < TimeSpan.FromSeconds(grace))
+            {
+                int remaining = (int)Math.Ceiling((TimeSpan.FromSeconds(grace) - elapsed).TotalSeconds);
+                Logger.Write($"CONNECTION WATCHDOG: still disconnected; retrying in {RecoveryRetrySeconds}s ({remaining}s left before game restart {_gameRestartCount + 1}/{maxRestarts}).");
+                _phase = "Recovery";
+                _status = "Connection lost - retrying";
+                StatusChanged?.Invoke();
+                await Task.Delay(TimeSpan.FromSeconds(Math.Min(RecoveryRetrySeconds, Math.Max(1, remaining))), ct).ConfigureAwait(false);
+                continue;
+            }
+
+            if (_gameRestartCount >= maxRestarts)
+            {
+                _gaveUpConnection = true;
+                _autoRunning = false;
+                _connectionFailureSinceUtc = null;
+                _pendingImmediateRecovery = false;
+                _status = "Stopped - connection failed";
+                _phase = "Idle";
+                Logger.Write($"CONNECTION GAVE UP: game was restarted {maxRestarts} times and Frida/game is still unreachable. Auto stopped; waiting for manual Start.");
+                Logger.Event("connection_gave_up", new { restarts = maxRestarts });
+                NotificationRequested?.Invoke(L.T("Connection failed"),
+                    L.F("Tried {0} times to restart the game and reconnect to Frida, but it did not work. Auto stopped.", maxRestarts), true);
+                StatusChanged?.Invoke();
+                AutoRunningChanged?.Invoke(false);
+                try { _loopCts?.Cancel(); } catch { }
+                return null;
+            }
+
+            _gameRestartCount++;
+            Logger.Write($"RECOVERY: Frida/game disconnected for {grace}s -> closing PC Fish and relaunching via Steam (restart {_gameRestartCount}/{maxRestarts})...");
+            Logger.Event("game_restart_attempt", new { attempt = _gameRestartCount, maxRestarts });
+            _phase = "Restarting game";
+            _status = $"Restarting game ({_gameRestartCount}/{maxRestarts})";
+            StatusChanged?.Invoke();
+            await PerformGameRestartAsync(ct).ConfigureAwait(false);
+            _connectionFailureSinceUtc = DateTime.UtcNow;
+        }
+        return null;
+    }
+
+    private async Task PerformGameRestartAsync(CancellationToken ct)
+    {
+        try { _worker.Disconnect(); _worker.StopOwnWorker(); _worker.KillAllHelperProcesses(); } catch { }
+        bool ready = await GameLauncher.RestartGameAsync(_settings, Logger.Write, ct).ConfigureAwait(false);
+        if (!ready) Logger.Write("RECOVERY: game relaunch did not complete cleanly; keeping the connection retry loop running.");
+        await Task.Delay(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
+    }
+
     private async Task RunCycleAsync(CancellationToken ct)
     {
         _actionCount = 0;
+        _stateCheckFailedInCycle = false;
         _lastCycleBreeds = 0;
         _lastCycleMerges = 0;
         _phase = "Connect";
@@ -353,20 +470,11 @@ public sealed class AutomationEngine : IDisposable
         Logger.Write($"RESTRICTION FACTORS: {_settings.DescribeRestrictionFactors()} | threshold=${_settings.PriceLockUsd:0.00} | priceProtection={(_settings.ProtectPriceLocked ? "ON" : "OFF")}");
         Logger.Event("cycle_start", new { cycle = _cycleNumber, at = DateTime.Now.ToString("O"), dryRun = _settings.DryRun, factors = _settings.EnabledRestrictionFactors() });
 
-        bool connected = await ConnectWithRetriesAsync(ct).ConfigureAwait(false);
-        if (!connected)
+        var state = await ConnectWithRecoveryAsync(ct).ConfigureAwait(false);
+        if (state == null)
         {
-            Logger.Write($"CYCLE #{_cycleNumber}: ABORTED - failed to connect to game/Frida worker after {_settings.RetryConnectAttempts} attempt(s).");
-            Logger.Event("cycle_aborted", new { cycle = _cycleNumber, reason = "connect_failed" });
-            return;
-        }
-
-        Logger.Write($"STATE REFRESH: cycle #{_cycleNumber} is due -> reading fresh inventory from the game (manual changes between intervals are picked up)...");
-        var state = await WaitForReadyStateAsync(ct).ConfigureAwait(false);
-        if (state == null || !state.ok)
-        {
-            Logger.Write($"CYCLE #{_cycleNumber}: ABORTED - could not read a ready state from the game.");
-            Logger.Event("cycle_aborted", new { cycle = _cycleNumber, reason = "state_not_ready" });
+            Logger.Write($"CYCLE #{_cycleNumber}: ABORTED - failed to connect to game/Frida worker or read a ready state.");
+            Logger.Event("cycle_aborted", new { cycle = _cycleNumber, reason = _gaveUpConnection ? "connection_gave_up" : "connect_failed" });
             return;
         }
         UpdateState(state);
@@ -417,6 +525,11 @@ public sealed class AutomationEngine : IDisposable
         {
             await GameLauncher.CloseGameAsync(Logger.Write, ct).ConfigureAwait(false);
             _worker.Disconnect();
+        }
+        else if (!_worker.IsConnected || _stateCheckFailedInCycle)
+        {
+            _pendingImmediateRecovery = true;
+            Logger.Write("CONNECTION WATCHDOG: worker/game state was unavailable during this cycle -> scheduling an immediate recovery check.");
         }
         DataChanged?.Invoke();
     }
@@ -520,6 +633,7 @@ public sealed class AutomationEngine : IDisposable
             }
             await Task.Delay(700, ct).ConfigureAwait(false);
         }
+        _stateCheckFailedInCycle = true;
         return null;
     }
 
@@ -651,8 +765,10 @@ public sealed class AutomationEngine : IDisposable
         int okCount = 0, attempts = 0, consecutiveFailures = 0;
         int dryRunHeartsRemaining = -1;
         var usedThisCycle = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int maxAttempts = Math.Max(10, _settings.MaxBreedsPerCycle * 2 + 5);
+        const int maxConsecutiveFailures = 5;
 
-        while (!ct.IsCancellationRequested && okCount < _settings.MaxBreedsPerCycle && _actionCount < _settings.MaxActionsPerCycle)
+        while (!ct.IsCancellationRequested && okCount < _settings.MaxBreedsPerCycle && attempts < maxAttempts && _actionCount < _settings.MaxActionsPerCycle)
         {
             var state = await RefreshStateAsync(ct).ConfigureAwait(false);
             if (state == null || !state.ok)
@@ -746,7 +862,7 @@ public sealed class AutomationEngine : IDisposable
                 else
                 {
                     consecutiveFailures++;
-                    if (consecutiveFailures >= 2) { Logger.Write("BREED: 2 consecutive failed breed attempts -> ending breed phase."); break; }
+                    if (consecutiveFailures >= maxConsecutiveFailures) { Logger.Write($"{maxConsecutiveFailures} consecutive failed breed attempts -> ending breed phase; will retry remaining hearts in a later cycle."); break; }
                     await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, _settings.RetryActionDelaySeconds)), ct).ConfigureAwait(false);
                 }
                 continue;
@@ -757,13 +873,13 @@ public sealed class AutomationEngine : IDisposable
                 Logger.Write($"BREED FAIL: req={reqId} ok=false errorKind={res.errorKind} msg={res.msg}");
                 Logger.Event("breed_fail", new { cycle = _cycleNumber, reqId, errorKind = res.errorKind, msg = res.msg, a = a.id, b = b.id });
 
-                var afterState = await RefreshStateAsync(ct).ConfigureAwait(false);
+                var afterState = await RefreshStateAfterActionLagAsync(ct).ConfigureAwait(false);
                 bool verified = LogOutcomeAndVerify(beforeSnapshot, afterState, a, b, res, heartsBefore, reqId, timedOutOrFailed: true);
                 if (verified) { okCount++; consecutiveFailures = 0; continue; }
                 consecutiveFailures++;
                 string ek = (res.errorKind ?? "").ToLowerInvariant();
                 bool retryable = ek is "busy" or "not_sent" or "transport" or "timeout";
-                if (consecutiveFailures >= 2) { Logger.Write("BREED: 2 consecutive failed breed attempts -> ending breed phase."); break; }
+                if (consecutiveFailures >= maxConsecutiveFailures) { Logger.Write($"{maxConsecutiveFailures} consecutive failed breed attempts -> ending breed phase; will retry remaining hearts in a later cycle."); break; }
                 if (retryable) await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, _settings.RetryActionDelaySeconds)), ct).ConfigureAwait(false);
                 continue;
             }
@@ -779,6 +895,15 @@ public sealed class AutomationEngine : IDisposable
         return okCount;
     }
 
+    private async Task<BridgeMessage?> RefreshStateAfterActionLagAsync(CancellationToken ct)
+    {
+        await Task.Delay(1500, ct).ConfigureAwait(false);
+        var st = await RefreshStateAsync(ct).ConfigureAwait(false);
+        if (st != null) return st;
+        await Task.Delay(2000, ct).ConfigureAwait(false);
+        return await RefreshStateAsync(ct).ConfigureAwait(false);
+    }
+
     private static FishDto CloneFish(FishDto f) => new()
     {
         id = f.id, sp = f.sp, ty = f.ty, tier = f.tier, stars = f.stars, variant = f.variant, growth = f.growth,
@@ -789,9 +914,11 @@ public sealed class AutomationEngine : IDisposable
     {
         Logger.Write("--- MERGE PHASE START ---");
         int okCount = 0, attempts = 0, consecutiveFailures = 0;
-        var dryRunExcluded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var excludedThisCycle = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int maxAttempts = Math.Max(10, _settings.MaxMergesPerCycle * 2 + 5);
+        const int maxConsecutiveFailures = 5;
 
-        while (!ct.IsCancellationRequested && okCount < _settings.MaxMergesPerCycle && _actionCount < _settings.MaxActionsPerCycle)
+        while (!ct.IsCancellationRequested && okCount < _settings.MaxMergesPerCycle && attempts < maxAttempts && _actionCount < _settings.MaxActionsPerCycle)
         {
             var state = await RefreshStateAsync(ct).ConfigureAwait(false);
             if (state == null || !state.ok)
@@ -801,7 +928,7 @@ public sealed class AutomationEngine : IDisposable
             }
             var fish = (state.fish ?? new List<FishDto>()).ToList();
             var groups = fish
-                .Where(f => IsMergeEligible(f) && !dryRunExcluded.Contains(f.id))
+                .Where(f => IsMergeEligible(f) && !excludedThisCycle.Contains(f.id))
                 .GroupBy(f => new { Tier = f.Tier, Stars = f.Grade })
                 .Where(g => g.Count() >= 10)
                 .OrderByDescending(g => g.Key.Tier)
@@ -829,7 +956,7 @@ public sealed class AutomationEngine : IDisposable
                     Summary = $"Merge 10 fish → 1 result fish ({chosen[0].Name}, {chosen[0].TierName} {group.Key.Stars}★)",
                     Details = string.Join("; ", chosen.Select(f => $"{f.Name} [{f.ty}] {f.Grade}★ bc={f.bc}/{f.bm} id={f.id}"))
                 });
-                foreach (var f in chosen) dryRunExcluded.Add(f.id);
+                foreach (var f in chosen) excludedThisCycle.Add(f.id);
                 okCount++;
                 continue;
             }
@@ -859,8 +986,9 @@ public sealed class AutomationEngine : IDisposable
                 Logger.Write("MERGE TIMEOUT: no response within 95s; reconciling with STATE...");
                 var afterSt = await RefreshStateAsync(ct).ConfigureAwait(false);
                 if (afterSt?.ok == true && afterSt.fish != null) LogMergeOutcome(beforeSnapshot, afterSt, chosen, new BridgeMessage { ok = false, errorKind = "timeout", msg = "no response within 95s" }, timedOutOrFailed: true);
+                foreach (var f in chosen) excludedThisCycle.Add(f.id);
                 consecutiveFailures++;
-                if (consecutiveFailures >= 2) { Logger.Write("MERGE: 2 consecutive failed merge attempts -> ending merge phase."); break; }
+                if (consecutiveFailures >= maxConsecutiveFailures) { Logger.Write($"{maxConsecutiveFailures} consecutive failed merge attempts -> ending merge phase."); break; }
                 await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, _settings.RetryActionDelaySeconds)), ct).ConfigureAwait(false);
                 continue;
             }
@@ -869,30 +997,37 @@ public sealed class AutomationEngine : IDisposable
             {
                 Logger.Write($"MERGE FAIL: ok=false errorKind={res.errorKind} msg={res.msg}");
                 Logger.Event("merge_fail", new { cycle = _cycleNumber, errorKind = res.errorKind, msg = res.msg, ids = chosen.Select(f => f.id).ToArray() });
-                var afterSt = await RefreshStateAsync(ct).ConfigureAwait(false);
+                var afterSt = await RefreshStateAfterActionLagAsync(ct).ConfigureAwait(false);
                 if (afterSt?.ok == true && afterSt.fish != null)
                 {
                     bool verified = LogMergeOutcome(beforeSnapshot, afterSt, chosen, res, timedOutOrFailed: true);
                     if (verified) { okCount++; consecutiveFailures = 0; continue; }
                 }
+                foreach (var f in chosen) excludedThisCycle.Add(f.id);
                 consecutiveFailures++;
                 string ek = (res.errorKind ?? "").ToLowerInvariant();
                 bool retryable = ek is "busy" or "not_sent" or "transport" or "timeout";
-                if (consecutiveFailures >= 2 || !retryable) { Logger.Write("MERGE: ending merge phase after failure."); break; }
-                await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, _settings.RetryActionDelaySeconds)), ct).ConfigureAwait(false);
+                if (consecutiveFailures >= maxConsecutiveFailures) { Logger.Write($"{maxConsecutiveFailures} consecutive failed merge attempts -> ending merge phase."); break; }
+                if (retryable) await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, _settings.RetryActionDelaySeconds)), ct).ConfigureAwait(false);
                 continue;
             }
 
-            consecutiveFailures = 0;
-            await Task.Delay(600, ct).ConfigureAwait(false);
+            await Task.Delay(900, ct).ConfigureAwait(false);
             var postState = await RefreshStateAsync(ct).ConfigureAwait(false);
+            if (postState == null || !postState.ok) postState = await RefreshStateAfterActionLagAsync(ct).ConfigureAwait(false);
             bool mergeVerified = LogMergeOutcome(beforeSnapshot, postState, chosen, res, timedOutOrFailed: false);
-            if (!mergeVerified)
+            if (mergeVerified)
             {
-                Logger.Write("MERGE: server reported ok but state diff did not verify the merge (or state unavailable); ending merge phase to avoid duplicate attempts.");
-                break;
+                consecutiveFailures = 0;
+                okCount++;
             }
-            okCount++;
+            else
+            {
+                foreach (var f in chosen) excludedThisCycle.Add(f.id);
+                consecutiveFailures++;
+                Logger.Write("MERGE: server reported ok but state diff did not verify this merge; excluding these 10 fish for this cycle and continuing with remaining groups.");
+                if (consecutiveFailures >= maxConsecutiveFailures) { Logger.Write($"{maxConsecutiveFailures} consecutive failed merge attempts -> ending merge phase."); break; }
+            }
         }
 
         Logger.Write($"--- MERGE PHASE END | merges={okCount} attempts={attempts} ---");
