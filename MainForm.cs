@@ -84,7 +84,10 @@ public sealed class MainForm : Form
     private NumericUpDown _numConnectAttempts = null!, _numConnectDelay = null!, _numActionAttempts = null!, _numActionDelay = null!;
     private NumericUpDown _numActionInterval = null!, _numMaxBreeds = null!, _numMaxMerges = null!;
     private CheckBox _chkLaunchSteam = null!, _chkCloseAfter = null!, _chkFetchOnStart = null!, _chkDryRun = null!;
+    private CheckBox _chkProtectLegendary = null!, _chkProtectMythic = null!, _chkProtectFiveStar = null!, _chkProtectSeasonal = null!, _chkProtectPrice = null!;
     private CheckBox _chkProtectS1 = null!, _chkProtectS2 = null!, _chkProtectS3 = null!;
+    private bool _syncingFactorChecks;
+    private bool _priceDisableConfirmed;
     private Label _lblSettingsSave = null!;
     private Label _lblFiles = null!;
 
@@ -109,6 +112,7 @@ public sealed class MainForm : Form
         Logger.Write("=== PCFish Auto Farmer GUI started ===");
         Logger.Write($"SETTINGS: file={AppPaths.SettingsFile} | worker={AppPaths.ResolveWorkerPath(_settings.WorkerPath)} | game={AppPaths.ResolveGameExePath(_settings.GameExePath)}");
         Logger.Write($"SETTINGS: interval={_settings.MinDelayMinutes}-{_settings.MaxDelayMinutes}min | delay range random | currency=USD | priceLock=${_settings.PriceLockUsd:0.00} | dryRun={_settings.DryRun}");
+        Logger.Write($"RESTRICTION FACTORS: {_settings.DescribeRestrictionFactors()} | priceProtection={(_settings.ProtectPriceLocked ? "ON" : "OFF")}");
 
         LoadSeasonalView();
         RefreshMarketGrid();
@@ -232,12 +236,12 @@ public sealed class MainForm : Form
         var info = new Label
         {
             AutoSize = false,
-            Bounds = new Rectangle(22, y + 16, 1000, 150),
+            Bounds = new Rectangle(22, y + 16, 1060, 150),
             ForeColor = Color.FromArgb(80, 94, 114),
             Text = "Rules:\r\n" +
-                   "• Breed only same-tier + same-star pairs (Rare/Uncommon/Common, stars 1-4), highest tier/star first.\r\n" +
+                   "• Breed only same-tier + same-star pairs, highest tier and stars first; continues until hearts run out.\r\n" +
                    "• Merge only groups of 10 same-tier + same-star fish where every fish has BreedCount = 0.\r\n" +
-                   "• Never touched: Legendary, Mythic, 5★, seasonal fish, protected recipe fish (Season 3 by default) and price-locked fish.\r\n" +
+                   "• Restricted fish (factors enabled in Settings: Legendary, Mythic, 5★, seasonal, recipe seasons, price lock) are never touched; disabling price lock needs confirmation.\r\n" +
                    "• Every action and offspring is logged in English (text log + JSONL history)."
         };
         info.Font = new Font("Segoe UI", 9f);
@@ -291,7 +295,7 @@ public sealed class MainForm : Form
             BackColor = Color.FromArgb(255, 243, 224),
             ForeColor = Color.FromArgb(130, 74, 0),
             Padding = new Padding(10, 8, 10, 0),
-            Text = "READ-ONLY SAFE LIST — automation will NEVER breed, merge, or export these fish.\r\nProtected: Legendary, Mythic, 5★, seasonal fish, recipe fish for protected seasons, and fish whose Steam price is above the USD threshold."
+            Text = "READ-ONLY SAFE LIST — automation will NEVER breed, merge, or export these fish.\r\nProtected by the restriction factors enabled in Settings (defaults: Legendary, Mythic, 5★, seasonal fish, Season 3 recipe fish, price-locked fish above $1.00)."
         };
         _gridRestricted = CreateGrid();
         AddColumns(_gridRestricted, new[]
@@ -319,7 +323,7 @@ public sealed class MainForm : Form
             BackColor = Color.FromArgb(232, 242, 255),
             ForeColor = Color.FromArgb(25, 65, 130),
             Padding = new Padding(10, 6, 10, 0),
-            Text = "Seasonal fish and recipe ingredients/targets from the game data (Seasons 1, 2, and 3).\r\nSeasonal fish are always protected. Recipe ingredient protection can be enabled per season in Settings (default: Season 3)."
+            Text = "Seasonal fish and recipe ingredients/targets from the game data (Seasons 1, 2, and 3).\r\nSeasonal fish protection and per-season recipe fish protection can be toggled in Settings (defaults: Seasonal on, Season 3 recipe on)."
         };
         _gridSeasonal = CreateGrid();
         AddColumns(_gridSeasonal, new[]
@@ -416,7 +420,7 @@ public sealed class MainForm : Form
     private TabPage BuildSettingsTab()
     {
         var page = new TabPage("Settings") { BackColor = Color.FromArgb(245, 247, 251), Padding = new Padding(10), AutoScroll = true };
-        var panel = new Panel { Dock = DockStyle.Top, Height = 660, BackColor = Color.White, Padding = new Padding(16) };
+        var panel = new Panel { Dock = DockStyle.Top, Height = 840, BackColor = Color.White, Padding = new Padding(16) };
         int y = 14;
 
         Label AddLabel(string text, int x, int yy, int w = 190) => new() { Text = text, Location = new Point(x, yy), Size = new Size(w, 24), ForeColor = Color.FromArgb(65, 80, 100) };
@@ -475,11 +479,34 @@ public sealed class MainForm : Form
         _chkCloseAfter = new CheckBox { Text = "Close PC Fish after each cycle", Checked = _settings.CloseGameAfterCycle, AutoSize = true, Location = new Point(16, y) };
         panel.Controls.Add(_chkCloseAfter); y += 28;
         _chkFetchOnStart = new CheckBox { Text = "Fetch Steam prices on startup (one session) and refresh price locks", Checked = _settings.PriceFetchOnStartup, AutoSize = true, Location = new Point(16, y) };
-        panel.Controls.Add(_chkFetchOnStart); y += 28;
-        _chkProtectS1 = new CheckBox { Text = "Protect S1 recipe fish", Checked = _settings.ProtectSeason1Recipes, AutoSize = true, Location = new Point(16, y) };
-        _chkProtectS2 = new CheckBox { Text = "Protect S2 recipe fish", Checked = _settings.ProtectSeason2Recipes, AutoSize = true, Location = new Point(196, y) };
-        _chkProtectS3 = new CheckBox { Text = "Protect S3 (current) recipe fish", Checked = _settings.ProtectSeason3Recipes, AutoSize = true, Location = new Point(376, y) };
+        panel.Controls.Add(_chkFetchOnStart); y += 30;
+
+        var sectionFactors = new Label { Text = "Restriction Factors — choose what becomes Restricted (never touched)", Font = new Font("Segoe UI", 10f, FontStyle.Bold), ForeColor = Color.FromArgb(24, 38, 62), Location = new Point(16, y), AutoSize = true };
+        panel.Controls.Add(sectionFactors); y += 28;
+
+        _chkProtectLegendary = new CheckBox { Text = "Legendary (Tier 4)", Checked = _settings.ProtectLegendary, AutoSize = true, Location = new Point(16, y) };
+        _chkProtectMythic = new CheckBox { Text = "Mythic (Tier 5)", Checked = _settings.ProtectMythic, AutoSize = true, Location = new Point(226, y) };
+        _chkProtectFiveStar = new CheckBox { Text = "5★ fish (grade 5)", Checked = _settings.ProtectFiveStar, AutoSize = true, Location = new Point(436, y) };
+        _chkProtectSeasonal = new CheckBox { Text = "Seasonal fish (Season > 0)", Checked = _settings.ProtectSeasonalFish, AutoSize = true, Location = new Point(646, y) };
+        panel.Controls.AddRange(new Control[] { _chkProtectLegendary, _chkProtectMythic, _chkProtectFiveStar, _chkProtectSeasonal }); y += 28;
+
+        _chkProtectS1 = new CheckBox { Text = "S1 recipe fish", Checked = _settings.ProtectSeason1Recipes, AutoSize = true, Location = new Point(16, y) };
+        _chkProtectS2 = new CheckBox { Text = "S2 recipe fish", Checked = _settings.ProtectSeason2Recipes, AutoSize = true, Location = new Point(226, y) };
+        _chkProtectS3 = new CheckBox { Text = "S3 (current) recipe fish", Checked = _settings.ProtectSeason3Recipes, AutoSize = true, Location = new Point(436, y) };
         panel.Controls.AddRange(new Control[] { _chkProtectS1, _chkProtectS2, _chkProtectS3 }); y += 28;
+
+        _chkProtectPrice = new CheckBox { Text = "Price-locked fish (lowest market price above the USD threshold) — turning this OFF asks for confirmation", Checked = _settings.ProtectPriceLocked, AutoSize = true, ForeColor = Color.FromArgb(150, 70, 0), Location = new Point(16, y) };
+        panel.Controls.Add(_chkProtectPrice); y += 30;
+
+        _tips.SetToolTip(_chkProtectLegendary, "When ON, Legendary fish are Restricted and never bred, merged or exported.");
+        _tips.SetToolTip(_chkProtectMythic, "When ON, Mythic fish are Restricted and never bred, merged or exported.");
+        _tips.SetToolTip(_chkProtectFiveStar, "When ON, every 5★ fish is Restricted regardless of tier.");
+        _tips.SetToolTip(_chkProtectSeasonal, "When ON, seasonal fish (Season > 0) are Restricted.");
+        _tips.SetToolTip(_chkProtectS1, "When ON, fish used in Season 1 recipes are Restricted.");
+        _tips.SetToolTip(_chkProtectS2, "When ON, fish used in Season 2 recipes are Restricted.");
+        _tips.SetToolTip(_chkProtectS3, "When ON, fish used in Season 3 (current season) recipes are Restricted.");
+        _tips.SetToolTip(_chkProtectPrice, "When ON, fish whose lowest market price is above the threshold are Restricted. Un-restricting $1+ fish requires confirmation and keeps the default threshold at $1.00.");
+
         _chkDryRun = new CheckBox { Text = "Dry-Run (build a plan, show the Dry-Run Plan Review window each cycle, never send BREED/MERGE)", Checked = _settings.DryRun, AutoSize = true, ForeColor = Color.FromArgb(150, 70, 0), Location = new Point(16, y) };
         panel.Controls.Add(_chkDryRun);
         _tips.SetToolTip(_chkDryRun, "When enabled, each cycle shows a review window with the planned breeds and merges. Approving or rejecting only continues to the next cycle; no game commands are sent.");
@@ -600,6 +627,7 @@ public sealed class MainForm : Form
 
         _txtSearch.TextChanged += (_, _) => ApplyInventoryFilter();
         _cmbFilter.SelectedIndexChanged += (_, _) => ApplyInventoryFilter();
+        _chkProtectPrice.CheckedChanged += (_, _) => PriceProtectionCheckChanged();
 
         Logger.LineWritten += OnLogLine;
         _engine.PlanApprovalRequested += ShowPlanReviewAsync;
@@ -661,8 +689,71 @@ public sealed class MainForm : Form
         UiThread(() => { RefreshMarketGrid(); RefreshAllData(); UpdateDashboard(); });
     }
 
+    private void PriceProtectionCheckChanged()
+    {
+        if (_syncingFactorChecks) return;
+        if (!_chkProtectPrice.Checked)
+        {
+            if (!ConfirmDisablePriceProtection())
+            {
+                _syncingFactorChecks = true;
+                _chkProtectPrice.Checked = true;
+                _syncingFactorChecks = false;
+                _priceDisableConfirmed = false;
+                return;
+            }
+            _priceDisableConfirmed = true;
+            Logger.Write("SETTINGS: user confirmed turning OFF price-lock restriction for fish above the USD threshold (click Save Settings to apply).");
+        }
+        else
+        {
+            _priceDisableConfirmed = false;
+            Logger.Write("SETTINGS: price-lock restriction re-enabled in the form (click Save Settings to apply).");
+        }
+    }
+
+    private bool ConfirmDisablePriceProtection()
+    {
+        int above = _protection.Cache?.Items?.Count(q => q.PriceUsd > _settings.PriceLockUsd) ?? 0;
+        string threshold = _settings.PriceLockUsd.ToString("0.00");
+        string msg = $"You are about to turn OFF price-lock protection for fish priced above ${threshold}.\r\n\r\n" +
+                     (above > 0 ? $"Right now {above} market item(s) are above ${threshold} and would stop being restricted because of price.\r\n\r\n" : "") +
+                     "Those fish can then be bred or merged automatically unless another enabled factor protects them (Legendary, Mythic, 5★, seasonal fish, recipe seasons).\r\n\r\n" +
+                     "Keep price protection ON unless you really mean to un-restrict $1+ fish.\r\n\r\nContinue and turn it OFF?";
+        var res = MessageBox.Show(this, msg, "Confirm un-restricting $1+ price-locked fish", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+        return res == DialogResult.Yes;
+    }
+
     private void SaveSettingsFromUi(bool silent = false)
     {
+        bool turningOffPrice = _settings.ProtectPriceLocked && !_chkProtectPrice.Checked;
+        if (turningOffPrice && !_priceDisableConfirmed)
+        {
+            if (!ConfirmDisablePriceProtection())
+            {
+                _syncingFactorChecks = true;
+                _chkProtectPrice.Checked = true;
+                _syncingFactorChecks = false;
+                return;
+            }
+            _priceDisableConfirmed = true;
+        }
+
+        decimal newThreshold = _numPriceLock.Value;
+        if (_chkProtectPrice.Checked && newThreshold > 1.00m && newThreshold > _settings.PriceLockUsd)
+        {
+            string msg = $"You are raising the price-lock threshold from ${_settings.PriceLockUsd:0.00} to ${newThreshold:0.00}.\r\n\r\n" +
+                         $"Fish priced between ${_settings.PriceLockUsd:0.00} and ${newThreshold:0.00} will no longer be restricted by price. Fish above ${newThreshold:0.00} stay restricted.\r\n\r\n" +
+                         "Keep the threshold at or below $1.00 so $1+ fish remain restricted as much as possible.\r\n\r\n" +
+                         $"Save threshold ${newThreshold:0.00} anyway?";
+            var confirm = MessageBox.Show(this, msg, "Confirm weakening price protection above $1.00", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (confirm != DialogResult.Yes)
+            {
+                _numPriceLock.Value = Math.Clamp(_settings.PriceLockUsd, _numPriceLock.Minimum, _numPriceLock.Maximum);
+                return;
+            }
+        }
+
         _settings.WorkerPath = _txtWorkerPath.Text.Trim();
         _settings.GameExePath = _txtGameExePath.Text.Trim();
         _settings.WorkerPort = (int)_numWorkerPort.Value;
@@ -670,6 +761,11 @@ public sealed class MainForm : Form
         _settings.LaunchGameViaSteam = _chkLaunchSteam.Checked;
         _settings.CloseGameAfterCycle = _chkCloseAfter.Checked;
         _settings.PriceFetchOnStartup = _chkFetchOnStart.Checked;
+        _settings.ProtectLegendary = _chkProtectLegendary.Checked;
+        _settings.ProtectMythic = _chkProtectMythic.Checked;
+        _settings.ProtectFiveStar = _chkProtectFiveStar.Checked;
+        _settings.ProtectSeasonalFish = _chkProtectSeasonal.Checked;
+        _settings.ProtectPriceLocked = _chkProtectPrice.Checked;
         _settings.ProtectSeason1Recipes = _chkProtectS1.Checked;
         _settings.ProtectSeason2Recipes = _chkProtectS2.Checked;
         _settings.ProtectSeason3Recipes = _chkProtectS3.Checked;
@@ -677,7 +773,7 @@ public sealed class MainForm : Form
         _settings.MinDelayMinutes = (int)_numMinDelay.Value;
         _settings.MaxDelayMinutes = (int)_numMaxDelay.Value;
         if (_settings.MaxDelayMinutes < _settings.MinDelayMinutes) _settings.MaxDelayMinutes = _settings.MinDelayMinutes;
-        _settings.PriceLockUsd = _numPriceLock.Value;
+        _settings.PriceLockUsd = newThreshold;
         _settings.RetryConnectAttempts = (int)_numConnectAttempts.Value;
         _settings.RetryConnectDelaySeconds = (int)_numConnectDelay.Value;
         _settings.RetryActionAttempts = (int)_numActionAttempts.Value;
@@ -687,10 +783,11 @@ public sealed class MainForm : Form
         _settings.MaxMergesPerCycle = (int)_numMaxMerges.Value;
         _settings.Normalize();
         SettingsStore.Save(_settings);
+        _priceDisableConfirmed = false;
         _lblSettingsSave.Text = $"Settings saved at {DateTime.Now:HH:mm:ss} (price threshold ${_settings.PriceLockUsd:0.00})";
         if (!silent)
         {
-            Logger.Write($"SETTINGS: saved | worker={_settings.WorkerPath} | game={_settings.GameExePath} | port={_settings.WorkerPort} | interval={_settings.MinDelayMinutes}-{_settings.MaxDelayMinutes} min | priceLock=${_settings.PriceLockUsd:0.00} | launchSteam={_settings.LaunchGameViaSteam} | closeAfter={_settings.CloseGameAfterCycle} | dryRun={_settings.DryRun}");
+            Logger.Write($"SETTINGS: saved | worker={_settings.WorkerPath} | game={_settings.GameExePath} | port={_settings.WorkerPort} | interval={_settings.MinDelayMinutes}-{_settings.MaxDelayMinutes} min | priceLock=${_settings.PriceLockUsd:0.00} | priceProtection={(_settings.ProtectPriceLocked ? "ON" : "OFF")} | launchSteam={_settings.LaunchGameViaSteam} | closeAfter={_settings.CloseGameAfterCycle} | dryRun={_settings.DryRun} | factors=[{_settings.DescribeRestrictionFactors()}]");
             RefreshAllData();
             UpdateDashboard();
         }
@@ -752,8 +849,9 @@ public sealed class MainForm : Form
                 }
                 else { cooldownOk = false; cooldownText = $"{f.nx} (unparsed)"; }
             }
-            bool eligibleBreed = !r.Restricted && !r.BasicBlocked && f.Tier is >= 1 and <= 3 && f.Grade is >= 1 and <= 4 && f.bc > 0 && !f.lk && !f.pl && cooldownOk;
-            bool eligibleMerge = !r.Restricted && !r.BasicBlocked && f.Tier is >= 1 and <= 3 && f.Grade is >= 1 and <= 4 && f.bc == 0 && !f.lk && !f.pl;
+            bool baseEligible = !r.Restricted && !r.BasicBlocked && f.Tier >= Catalog.CommonTier && f.Grade is >= 1 and <= 5;
+            bool eligibleBreed = baseEligible && f.bc > 0 && !f.lk && !f.pl && cooldownOk;
+            bool eligibleMerge = baseEligible && f.bc == 0 && !f.lk && !f.pl;
             if (!r.Restricted && !r.BasicBlocked)
             {
                 if (f.lk) status = "Locked";
@@ -851,7 +949,9 @@ public sealed class MainForm : Form
                     Name = q.Name,
                     Stars = q.Stars > 0 ? $"{q.Stars}★" : "—",
                     PriceUsd = $"${q.PriceUsd:0.00}",
-                    Locked = q.PriceUsd > _settings.PriceLockUsd ? $"YES (> ${_settings.PriceLockUsd:0.00})" : "no",
+                    Locked = q.PriceUsd > _settings.PriceLockUsd
+                        ? (_settings.ProtectPriceLocked ? $"YES (> ${_settings.PriceLockUsd:0.00})" : "above threshold — protection OFF")
+                        : "no",
                     PriceText = q.PriceText,
                     HashName = q.HashName
                 });
@@ -861,9 +961,9 @@ public sealed class MainForm : Form
         int locked = _protection.GetLockedQuotes().Count;
         if (cache != null)
         {
-            _lblMarketStatus.Text = $"Steam prices (USD): {cache.Items.Count} quotes saved | last fetched {cache.FetchedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss} | above ${_settings.PriceLockUsd:0.00}: {locked} price-locked items";
+            _lblMarketStatus.Text = $"Steam prices (USD): {cache.Items.Count} quotes saved | last fetched {cache.FetchedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss} | above ${_settings.PriceLockUsd:0.00}: {locked} | price protection: {(_settings.ProtectPriceLocked ? "ON (restricted)" : "OFF (not restricted by price)")}";
             _lblMarketSummary.Text = $"Source: Steam Community Market, appid {PriceFetcher.SteamAppId}, currency USD. " +
-                                     $"Locked items (price > ${_settings.PriceLockUsd:0.00}) are treated as restricted and are never bred or merged automatically. " +
+                                     $"Price protection is {(_settings.ProtectPriceLocked ? "ON" : "OFF")}: items above ${_settings.PriceLockUsd:0.00} are treated as restricted only while it is enabled. " +
                                      $"Fetch status: {_engine.LastPriceFetchMessage}";
         }
         else
@@ -919,7 +1019,7 @@ public sealed class MainForm : Form
         var fish = _engine.LastFish;
         _lblCounts.Text = $"Total fish: {fish.Count} | Restricted: {_allRows.Count(r => r.IsRestricted)} | Breed-eligible: {_allRows.Count(r => r.IsEligibleBreed)} | Merge-eligible: {_allRows.Count(r => r.IsEligibleMerge)} | Basic: {fish.Count(f => f.Tier <= 0)}";
         int restricted = _allRows.Count(r => r.IsRestricted);
-        _lblProtected.Text = $"{restricted} fish currently in RESTRICTED inventory (Legendary/Mythic/5★/seasonal/recipe/price-locked)";
+        _lblProtected.Text = $"{restricted} fish currently in RESTRICTED inventory (enabled factors: {_settings.DescribeRestrictionFactors()})";
     }
 
     private void UpdateInventoryDetail()
@@ -984,7 +1084,7 @@ public sealed class MainForm : Form
             _stripNext.Text = "Next run: —";
         }
         _lblHearts.Text = _engine.LastCharge >= 0 ? $"{_engine.LastCharge} / 5 hearts" + (_engine.LastState?.secToHeart > 0 ? $" (next heart ~{_engine.LastState.secToHeart}s)" : "") : "—";
-        _lblPrice.Text = _engine.LastPriceFetchMessage;
+        _lblPrice.Text = $"{_engine.LastPriceFetchMessage} | price protection: {(_settings.ProtectPriceLocked ? "ON" : "OFF")}";
         _lblLastCycle.Text = $"Cycle #{_engine.CycleNumber}: breeds={_engine.LastCycleBreeds}, merges={_engine.LastCycleMerges}, status={(_engine.CycleInProgress ? "running" : "completed")}";
         _lblDryRun.Text = _settings.DryRun ? "DRY-RUN ENABLED — plan review window opens each cycle; no real BREED/MERGE commands are sent." : "LIVE — real BREED/MERGE commands enabled by rules.";
 
@@ -995,8 +1095,8 @@ public sealed class MainForm : Form
         _btnFetch.Text = _engine.IsPriceFetching ? "Fetching..." : "Fetch Steam Prices";
         _stripStatus.Text = $"Status: {state} | Phase: {_engine.Phase} | Hearts: {(_engine.LastCharge >= 0 ? _engine.LastCharge.ToString() : "—")}";
         _stripPrice.Text = _protection.Cache != null
-            ? $"Prices: {_protection.Cache.Items.Count} quotes | locked>{_settings.PriceLockUsd:0.00}: {_protection.GetLockedQuotes().Count}"
-            : $"Prices: no cache (lock>${_settings.PriceLockUsd:0.00})";
+            ? $"Prices: {_protection.Cache.Items.Count} quotes | above ${_settings.PriceLockUsd:0.00}: {_protection.GetLockedQuotes().Count} | priceProt: {(_settings.ProtectPriceLocked ? "ON" : "OFF")}"
+            : $"Prices: no cache (threshold ${_settings.PriceLockUsd:0.00}, priceProt {(_settings.ProtectPriceLocked ? "ON" : "OFF")})";
         RefreshDashboardCounts();
     }
 }

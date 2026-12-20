@@ -60,8 +60,8 @@ public sealed class ProtectionService
         if (cache?.Items != null)
         {
             foreach (var q in cache.Items)
-        {
-            q.Locked = q.PriceUsd > _settings.PriceLockUsd;
+            {
+                q.Locked = q.PriceUsd > _settings.PriceLockUsd;
                 if (!string.IsNullOrWhiteSpace(q.HashName)) byHash[q.HashName] = q;
                 if (!string.IsNullOrWhiteSpace(q.Type) && q.Stars >= 1 && q.Stars <= 5)
                 {
@@ -76,10 +76,17 @@ public sealed class ProtectionService
         if (announceLocks && cache != null)
         {
             var locked = GetLockedQuotes();
-            Logger.Write($"PRICE LOCK: evaluated {cache.Items.Count} market quotes at threshold ${_settings.PriceLockUsd:F2}; {locked.Count} items are above threshold and locked (restricted).");
-            foreach (var q in locked.OrderByDescending(x => x.LockPriceUsd))
+            if (_settings.ProtectPriceLocked)
             {
-                Logger.Write($"PRICE LOCKED: {q.Name} [{q.Type}] {q.Stars}★ lowest=${q.PriceUsd:F2}" + (q.MedianPriceUsd.HasValue ? $" median=${q.MedianPriceUsd.Value:F2}" : "") + $" > ${_settings.PriceLockUsd:F2} -> RESTRICTED (do not breed/merge)");
+                Logger.Write($"PRICE LOCK: evaluated {cache.Items.Count} market quotes at threshold ${_settings.PriceLockUsd:F2}; {locked.Count} items are above threshold and locked (restricted).");
+                foreach (var q in locked.OrderByDescending(x => x.LockPriceUsd))
+                {
+                    Logger.Write($"PRICE LOCKED: {q.Name} [{q.Type}] {q.Stars}★ lowest=${q.PriceUsd:F2}" + (q.MedianPriceUsd.HasValue ? $" median=${q.MedianPriceUsd.Value:F2}" : "") + $" > ${_settings.PriceLockUsd:F2} -> RESTRICTED (do not breed/merge)");
+                }
+            }
+            else
+            {
+                Logger.Write($"PRICE LOCK: evaluated {cache.Items.Count} market quotes at threshold ${_settings.PriceLockUsd:F2}; {locked.Count} items are above threshold, but price-lock restriction is DISABLED in Settings -> not restricted by price.");
             }
         }
         Changed?.Invoke();
@@ -120,18 +127,23 @@ public sealed class ProtectionService
         if (f == null) return info;
         var reasons = new List<string>();
 
-        if (f.Tier >= Catalog.LegendaryTier)
+        if (_settings.ProtectLegendary && f.Tier == Catalog.LegendaryTier)
         {
             info.HardProtected = true;
-            reasons.Add(f.Tier >= Catalog.MythicTier ? "Mythic (do not touch)" : "Legendary (do not touch)");
+            reasons.Add("Legendary (do not touch)");
         }
-        if (f.Grade >= 5)
+        if (_settings.ProtectMythic && f.Tier >= Catalog.MythicTier)
+        {
+            info.HardProtected = true;
+            reasons.Add("Mythic (do not touch)");
+        }
+        if (_settings.ProtectFiveStar && f.Grade >= 5)
         {
             info.HardProtected = true;
             reasons.Add("5★ (do not touch)");
         }
         var sp = Catalog.Find(f.ty);
-        if (sp != null && sp.Season > 0)
+        if (_settings.ProtectSeasonalFish && sp != null && sp.Season > 0)
         {
             info.HardProtected = true;
             reasons.Add($"Seasonal Fish S{sp.Season}");
@@ -157,7 +169,7 @@ public sealed class ProtectionService
                 reasons.Add("Seasonal recipe fish (protection disabled for its season in Settings)");
             }
         }
-        if (includePrice && TryGetQuote(f.ty, f.Grade, out var q) && q.PriceUsd > _settings.PriceLockUsd)
+        if (_settings.ProtectPriceLocked && includePrice && TryGetQuote(f.ty, f.Grade, out var q) && q.PriceUsd > _settings.PriceLockUsd)
         {
             info.PriceProtected = true;
             string median = q.MedianPriceUsd.HasValue ? $", median ${q.MedianPriceUsd.Value:0.00}" : "";

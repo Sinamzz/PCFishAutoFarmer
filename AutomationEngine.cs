@@ -94,7 +94,7 @@ public sealed class AutomationEngine : IDisposable
                 if (hasFreshCache)
                 {
                     Logger.Write($"PRICE FETCH startup skipped: using fresh cache ({Protection.Cache!.Items.Count} quotes, fetched {Protection.Cache.FetchedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}); use 'Fetch Steam Prices' to refresh manually.");
-                    _lastPriceFetchMessage = $"Cached: {Protection.Cache.Items.Count} quotes fetched {Protection.Cache.FetchedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}; locked (> ${_settings.PriceLockUsd:0.00}) = {Protection.GetLockedQuotes().Count}";
+                    _lastPriceFetchMessage = $"Cached: {Protection.Cache.Items.Count} quotes fetched {Protection.Cache.FetchedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}; above ${_settings.PriceLockUsd:0.00} = {Protection.GetLockedQuotes().Count}; price protection={(_settings.ProtectPriceLocked ? "ON" : "OFF")}";
                 }
                 else
                 {
@@ -123,7 +123,7 @@ public sealed class AutomationEngine : IDisposable
         if (Protection.Cache != null)
         {
             var c = Protection.Cache;
-            _lastPriceFetchMessage = $"{action}: {c.Items.Count} quotes, fetched {c.FetchedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}, locked(> ${_settings.PriceLockUsd:0.00})={Protection.GetLockedQuotes().Count}";
+            _lastPriceFetchMessage = $"{action}: {c.Items.Count} quotes, fetched {c.FetchedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}, above ${_settings.PriceLockUsd:0.00}={Protection.GetLockedQuotes().Count}, price protection={(_settings.ProtectPriceLocked ? "ON" : "OFF")}";
         }
     }
 
@@ -336,7 +336,8 @@ public sealed class AutomationEngine : IDisposable
         _status = "Running";
         StatusChanged?.Invoke();
         Logger.Write($"================ CYCLE #{_cycleNumber} START | {DateTime.Now:yyyy-MM-dd HH:mm:ss} ================");
-        Logger.Event("cycle_start", new { cycle = _cycleNumber, at = DateTime.Now.ToString("O"), dryRun = _settings.DryRun });
+        Logger.Write($"RESTRICTION FACTORS: {_settings.DescribeRestrictionFactors()} | threshold=${_settings.PriceLockUsd:0.00} | priceProtection={(_settings.ProtectPriceLocked ? "ON" : "OFF")}");
+        Logger.Event("cycle_start", new { cycle = _cycleNumber, at = DateTime.Now.ToString("O"), dryRun = _settings.DryRun, factors = _settings.EnabledRestrictionFactors() });
 
         bool connected = await ConnectWithRetriesAsync(ct).ConfigureAwait(false);
         if (!connected)
@@ -533,8 +534,8 @@ public sealed class AutomationEngine : IDisposable
     private bool IsBreedEligible(FishDto f)
     {
         if (f == null || string.IsNullOrWhiteSpace(f.id)) return false;
-        if (f.Tier is < 1 or > 3) return false;
-        if (f.Grade is < 1 or > 4) return false;
+        if (f.Tier < Catalog.CommonTier) return false;
+        if (f.Grade is < 1 or > 5) return false;
         if (f.bc <= 0) return false;
         if (f.lk || f.pl) return false;
         if (!IsOffCooldown(f)) return false;
@@ -545,8 +546,8 @@ public sealed class AutomationEngine : IDisposable
     private bool IsMergeEligible(FishDto f)
     {
         if (f == null || string.IsNullOrWhiteSpace(f.id)) return false;
-        if (f.Tier is < 1 or > 3) return false;
-        if (f.Grade is < 1 or > 4) return false;
+        if (f.Tier < Catalog.CommonTier) return false;
+        if (f.Grade is < 1 or > 5) return false;
         if (f.bc != 0) return false;
         if (f.lk || f.pl) return false;
         var r = Restriction(f);
@@ -963,7 +964,7 @@ public sealed class AutomationEngine : IDisposable
             }
             Protection.ApplyCache(cache, announceLocks: true);
             var locked = Protection.GetLockedQuotes();
-            _lastPriceFetchMessage = $"OK: {cache.Items.Count} quotes saved at {cache.FetchedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}; locked (> ${_settings.PriceLockUsd:0.00}) = {locked.Count}";
+            _lastPriceFetchMessage = $"OK: {cache.Items.Count} quotes saved at {cache.FetchedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}; above ${_settings.PriceLockUsd:0.00} = {locked.Count}; price protection={(_settings.ProtectPriceLocked ? "ON" : "OFF")}";
             Logger.Write("PRICE FETCH OK: " + _lastPriceFetchMessage);
             Logger.Event("price_fetch_ok", new { count = cache.Items.Count, locked = locked.Count });
             return cache;

@@ -112,6 +112,11 @@ public sealed class AppSettings
 
     public decimal PriceLockUsd { get; set; } = 1.00m;
     public bool PriceFetchOnStartup { get; set; } = true;
+    public bool ProtectLegendary { get; set; } = true;
+    public bool ProtectMythic { get; set; } = true;
+    public bool ProtectFiveStar { get; set; } = true;
+    public bool ProtectSeasonalFish { get; set; } = true;
+    public bool ProtectPriceLocked { get; set; } = true;
     public bool ProtectSeason1Recipes { get; set; } = false;
     public bool ProtectSeason2Recipes { get; set; } = false;
     public bool ProtectSeason3Recipes { get; set; } = true;
@@ -125,6 +130,26 @@ public sealed class AppSettings
     public int MaxMergesPerCycle { get; set; } = 30;
     public int MaxActionsPerCycle { get; set; } = 60;
     public bool DryRun { get; set; } = false;
+
+    public IReadOnlyList<string> EnabledRestrictionFactors()
+    {
+        var list = new List<string>();
+        if (ProtectLegendary) list.Add("Legendary");
+        if (ProtectMythic) list.Add("Mythic");
+        if (ProtectFiveStar) list.Add("5★");
+        if (ProtectSeasonalFish) list.Add("Seasonal");
+        if (ProtectSeason1Recipes) list.Add("S1 recipe");
+        if (ProtectSeason2Recipes) list.Add("S2 recipe");
+        if (ProtectSeason3Recipes) list.Add("S3 recipe");
+        if (ProtectPriceLocked) list.Add($"Price>${PriceLockUsd:0.00}");
+        return list;
+    }
+
+    public string DescribeRestrictionFactors()
+    {
+        var list = EnabledRestrictionFactors();
+        return list.Count == 0 ? "none" : string.Join(", ", list);
+    }
 
     public void Normalize()
     {
