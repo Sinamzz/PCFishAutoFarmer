@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 340" width="1280" height="340" role="img" aria-label="PCFish Auto Farmer — hands-off breeding, merging and market protection for PC FISH: Taskbar Aquarium">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#05141f"/>
+      <stop offset="0.55" stop-color="#0a3049"/>
+      <stop offset="1" stop-color="#0d5668"/>
+    </linearGradient>
+    <radialGradient id="glowA" cx="0.12" cy="0.05" r="0.75">
+      <stop offset="0" stop-color="#3fd6e6" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="#3fd6e6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowB" cx="0.88" cy="0.9" r="0.65">
+      <stop offset="0" stop-color="#ff9a62" stop-opacity="0.30"/>
+      <stop offset="1" stop-color="#ff9a62" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="titleGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.55" stop-color="#dff6ff"/>
+      <stop offset="1" stop-color="#7fe3ff"/>
+    </linearGradient>
+    <linearGradient id="fishA" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffd27a"/>
+      <stop offset="1" stop-color="#ff7e5f"/>
+    </linearGradient>
+    <linearGradient id="fishB" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#9bf3ff"/>
+      <stop offset="1" stop-color="#3d8bff"/>
+    </linearGradient>
+    <linearGradient id="fishC" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#c3a8ff"/>
+      <stop offset="1" stop-color="#6c5ce7"/>
+    </linearGradient>
+    <linearGradient id="waveFade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7fe3ff" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#7fe3ff" stop-opacity="0.26"/>
+    </linearGradient>
+    <clipPath id="frame">
+      <rect width="1280" height="340" rx="26"/>
+    </clipPath>
+    <g id="fish">
+      <path d="M-72 0 C-48 -40 20 -46 66 -14 C78 -6 78 6 66 14 C20 46 -48 40 -72 0 Z"/>
+      <path d="M-64 -2 L-114 -38 C-102 -14 -102 14 -114 38 L-64 2 Z" opacity="0.85"/>
+      <path d="M-18 -37 C-6 -62 26 -60 42 -33 C25 -40 3 -42 -18 -37 Z" opacity="0.8"/>
+      <path d="M8 10 C20 28 40 30 52 15 C39 19 25 15 8 10 Z" opacity="0.8"/>
+      <path d="M38 -13 C31 -2 31 7 41 16" fill="none" stroke="#ffffff" stroke-opacity="0.38" stroke-width="3" stroke-linecap="round"/>
+      <circle cx="52" cy="-9" r="6.2" fill="#ffffff"/>
+      <circle cx="54.2" cy="-9" r="3" fill="#0a2536"/>
+      <circle cx="55.5" cy="-10.4" r="1" fill="#ffffff"/>
+    </g>
+  </defs>
+
+  <g clip-path="url(#frame)">
+    <rect width="1280" height="340" fill="url(#bg)"/>
+    <rect width="1280" height="340" fill="url(#glowA)"/>
+    <rect width="1280" height="340" fill="url(#glowB)"/>
+
+    <circle cx="1010" cy="158" r="122" fill="#ffffff" fill-opacity="0.045" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.5"/>
+    <circle cx="1010" cy="158" r="152" fill="none" stroke="#7fe3ff" stroke-opacity="0.10" stroke-width="1.5" stroke-dasharray="3 9"/>
+
+    <g fill="#bfeeff">
+      <circle cx="1132" cy="84" r="7" fill-opacity="0.26"/>
+      <circle cx="1160" cy="58" r="4" fill-opacity="0.22"/>
+      <circle cx="1150" cy="116" r="2.6" fill-opacity="0.30"/>
+      <circle cx="1182" cy="96" r="5" fill-opacity="0.16"/>
+      <circle cx="906" cy="66" r="4.5" fill-opacity="0.22"/>
+      <circle cx="884" cy="44" r="2.4" fill-opacity="0.28"/>
+      <circle cx="1206" cy="148" r="3.2" fill-opacity="0.20"/>
+      <circle cx="1238" cy="176" r="6" fill-opacity="0.12"/>
+      <circle cx="930" cy="286" r="5" fill-opacity="0.20"/>
+      <circle cx="962" cy="302" r="2.8" fill-opacity="0.24"/>
+      <circle cx="860" cy="150" r="3" fill-opacity="0.22"/>
+      <circle cx="848" cy="182" r="5.5" fill-opacity="0.14"/>
+    </g>
+
+    <g transform="translate(1036 168) scale(1.32)" fill="url(#fishA)">
+      <use href="#fish"/>
+    </g>
+    <g transform="translate(914 98) scale(-0.62 0.62)" fill="url(#fishB)" opacity="0.95">
+      <use href="#fish"/>
+    </g>
+    <g transform="translate(928 252) scale(0.56)" fill="url(#fishC)" opacity="0.92">
+      <use href="#fish"/>
+    </g>
+    <g transform="translate(1168 244) scale(-0.4 0.4)" fill="url(#fishB)" opacity="0.75">
+      <use href="#fish"/>
+    </g>
+
+    <path d="M0 292 C150 258 270 318 440 290 C610 262 760 314 930 288 C1080 266 1190 300 1280 282 L1280 340 L0 340 Z" fill="url(#waveFade)"/>
+    <path d="M0 314 C170 288 300 334 470 312 C660 288 790 332 980 310 C1110 296 1200 316 1280 306 L1280 340 L0 340 Z" fill="#7fe3ff" fill-opacity="0.08"/>
+    <g fill="none" stroke="#7fe3ff" stroke-opacity="0.22" stroke-width="2" stroke-linecap="round">
+      <path d="M74 330 C 94 318 112 334 132 322 C 152 310 170 326 190 314"/>
+      <path d="M742 332 C 760 322 778 336 796 324 C 814 312 832 328 850 316"/>
+    </g>
+
+    <g font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif">
+      <text x="64" y="88" font-size="13.5" font-weight="700" letter-spacing="3.2" fill="#7fe3ff">PC FISH · TASK BAR AQUARIUM COMPANION</text>
+      <text x="62" y="156" font-size="64" font-weight="800" fill="url(#titleGrad)">PCFish Auto Farmer</text>
+      <text x="64" y="200" font-size="19.5" font-weight="500" fill="#d3ebf6">Hands-off breeding, merging and Steam market price locks on a smart 10–15 minute cycle.</text>
+      <text x="64" y="228" font-size="15.5" font-weight="400" fill="#9cc5d8">Rule-based protection for the fish you never want touched — with a full English activity log.</text>
+
+      <g font-size="13.5" font-weight="600" fill="#e9f8ff">
+        <rect x="64" y="258" width="132" height="34" rx="17" fill="#ffffff" fill-opacity="0.08" stroke="#ffffff" stroke-opacity="0.26"/>
+        <text x="130" y="280" text-anchor="middle">Windows 10/11</text>
+
+        <rect x="208" y="258" width="152" height="34" rx="17" fill="#ffffff" fill-opacity="0.08" stroke="#ffffff" stroke-opacity="0.26"/>
+        <text x="284" y="280" text-anchor="middle">.NET 7 · WinForms</text>
+
+        <rect x="372" y="258" width="170" height="34" rx="17" fill="#ffffff" fill-opacity="0.08" stroke="#ffffff" stroke-opacity="0.26"/>
+        <text x="457" y="280" text-anchor="middle">Steam Market · USD</text>
+
+        <rect x="554" y="258" width="132" height="34" rx="17" fill="#ffffff" fill-opacity="0.08" stroke="#ffffff" stroke-opacity="0.26"/>
+        <text x="620" y="280" text-anchor="middle">MIT License</text>
+      </g>
+    </g>
+  </g>
+  <rect x="1" y="1" width="1278" height="338" rx="25" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="2"/>
+</svg>
