@@ -31,7 +31,8 @@ Nothing is a black box: every rule is explicit, every decision is written to a t
 | **Fresh inventory every cycle** | When a cycle is due, the live game state is re-read before planning, so manual changes made between intervals are picked up immediately. |
 | **Breed phase first** | Pairs only fish with the **same rarity tier and the same star rating**. Highest tier and highest stars go first. Runs until hearts run out or no legal pair remains. |
 | **Merge phase second** | Merges only complete groups of **10 fish** that share tier and stars and where **every fish has `BreedCount = 0`**. |
-| **Protection rules** | Legendary, Mythic, 5★, seasonal fish, seasonal recipe fish (per-season toggles) and anything priced above your USD threshold are never touched. |
+| **Protection rules** | Legendary, Mythic, 5★, seasonal fish, seasonal recipe fish and price-locked fish are never touched while their factor is enabled (defaults: all on except legacy S1/S2 recipe seasons). |
+| **Configurable restriction factors** | Pick exactly what goes to Restricted Inventory from **Settings → Restriction Factors**. Every toggle is instant except price protection for **$1+** fish, which asks for confirmation before it can be turned off. |
 | **Steam market sync** | Fetches the full 240-item PC FISH market in one session in **USD**, saves it locally and locks every item above the price threshold (default **$1.00**). |
 | **Live English logs** | Human-readable activity log, structured event feed and per-action history, visible live inside the app. |
 | **Seven-tab GUI** | Dashboard, Inventory, Restricted Inventory, Seasonal Watchlist, Steam Market Prices, Logs and Settings. |
@@ -80,24 +81,9 @@ Nothing is a black box: every rule is explicit, every decision is written to a t
 
 ## How it works
 
-```mermaid
-flowchart LR
-    subgraph app["PCFish Auto Farmer (WinForms, .NET 7)"]
-        SCH["Scheduler<br/>random 10–15 min · Skip Wait & Run"] --> ENG["AutomationEngine"]
-        ENG --> BREED["Breed phase"]
-        ENG --> MERGE["Merge phase"]
-        ENG --> PROT["ProtectionService"]
-        ENG --> PF["PriceFetcher"]
-        PROT --> DATA[("Local files<br/>prices · watchlist · logs")]
-        PF --> DATA
-    end
-
-    LAUNCH["GameLauncher"] -- "steam://rungameid/4842670" --> GAME["Steam · PC FISH"]
-    ENG -- "localhost TCP :27778" --> HELPER["PCFishFrida.exe helper"]
-    HELPER -- "live state / BREED / MERGE" --> GAME
-    PF -- "market HTML + priceoverview (USD)" --> MARKET[("Steam Community Market")]
-    ENG -.-> LAUNCH
-```
+<p align="center">
+  <img src="docs/architecture.svg" alt="PCFish Auto Farmer architecture: scheduler, automation engine, breed/merge phases, dry-run review, protection, price fetcher and external game/helper/market connections" width="100%">
+</p>
 
 ### Cycle lifecycle
 
@@ -117,14 +103,13 @@ If the connection cannot be established after the configured number of retries, 
 Breeding is the first phase of every cycle and follows a strict priority order:
 
 1. A fish is **breed-eligible** only when it is:
-   - tier **Common, Uncommon or Rare** (tiers 1–3),
-   - grade **1★–4★**,
+   - not **Basic** (tier 0) and has a grade between **1★ and 5★**,
+   - **not Restricted** by any enabled restriction factor — with default settings that means Common, Uncommon or Rare fish at 1★–4★ only,
    - `BreedCount > 0`,
    - not placed / market-locked by the game (`pl`, `lk`),
-   - off cooldown (`nx` is empty or in the past),
-   - not blocked by any protection rule.
+   - off cooldown (`nx` is empty or in the past).
 2. Eligible fish are grouped by **tier + star rating**. Two fish may only be paired when both the tier and the star count match.
-3. Groups are processed from the **highest tier down** (Rare → Uncommon → Common), and inside a tier from the **highest star rating down** (4★ → 1★).
+3. Groups are processed from the **highest tier down** (Mythic → Legendary → Rare → Uncommon → Common), and inside a tier from the **highest star rating down** (5★ → 1★). With the default restriction factors the highest reachable group is Rare 4★; if you disable a factor such as 5★ or Legendary, those fish become reachable too and are processed first by the same ordering.
 4. Within the chosen group, the two fish with the strongest remaining breed count are paired first.
 5. After every `BREED` command the app refreshes the inventory and verifies the result by comparing state:
    - parents' `BreedCount` decreases or a new child appears,
@@ -146,11 +131,11 @@ BREED OFFSPRING: CHILD id=... | Cherry Barb [FS00006] | Common (tier 1) | 2★ |
 
 Merging runs **after** breeding and only accepts complete, homogeneous groups:
 
-- **Same rarity tier** (Common, Uncommon or Rare).
-- **Same star rating** (1★–4★).
+- **Same rarity tier** — any reachable tier (with default factors: Common, Uncommon or Rare).
+- **Same star rating** — any reachable grade (with default factors: 1★–4★).
 - **Every fish has `BreedCount = 0`** — a fish that can still breed is never used as merge material.
 - **10 fish per group** — no partial groups, no mixing.
-- Fish flagged as `pl` or `lk`, and every protected fish, are excluded.
+- Fish flagged as `pl` or `lk`, and every Restricted fish, are excluded.
 
 Groups are processed from highest tier and highest stars downward. For every merge the app logs the ten consumed fish, waits for the server response, refreshes state and logs the resulting fish:
 
@@ -165,25 +150,42 @@ The phase ends when no eligible group of ten remains or the cycle limits are rea
 
 ## Protection rules
 
-Protected fish are excluded from **all** automatic actions (Breed, Merge, Export) and are listed separately in **Restricted Inventory**.
+Protected fish are excluded from **all** automatic actions and are listed separately in **Restricted Inventory**. Which categories count as Restricted is configurable in **Settings → Restriction Factors**.
 
-| Category | Rule | Control |
-|---|---|---|
-| **Legendary & Mythic** | Tier 4 and 5 are never automated | Always on |
-| **5★ fish** | Any fish with grade 5 is never automated | Always on |
-| **Seasonal fish** | Any species with `Season > 0` | Always on |
-| **Seasonal recipe fish** | Targets and ingredients of seasonal recipes | Per-season toggles in Settings |
-| **Price-locked fish** | Lowest Steam market price above the threshold | Threshold in Settings (default **$1.00**) |
-| **Basic fish** | Tier 0 (Goldfish) cannot be selected | Always on |
-| **Game-level flags** | `lk` (locked) and `pl` (placed) are respected | Always on |
+| Factor | Default | What it restricts | Control |
+|---|---|---|---|
+| **Legendary** | ON | Tier 4 fish | Toggle freely |
+| **Mythic** | ON | Tier 5 fish | Toggle freely |
+| **5★ fish** | ON | Any fish with grade 5 | Toggle freely |
+| **Seasonal fish** | ON | Any species with `Season > 0` | Toggle freely |
+| **Seasonal recipe fish** | S1 OFF, S2 OFF, S3 ON | Targets and ingredients of each season's recipes | Per-season toggles, freely |
+| **Price-locked fish** | ON, threshold **$1.00** | Lowest Steam market price above the threshold | Turning OFF asks for confirmation; raising the threshold above $1.00 asks too |
+| **Basic fish** | Always ignored | Tier 0 (Goldfish) is never selected | Fixed |
+| **Game-level flags** | Always respected | `lk` (locked), `pl` (placed), cooldowns | Fixed |
 
-> **Seasonal recipe defaults:** out of the box the current season's recipe set (**Season 3**) is protected, while Seasons 1 and 2 ingredients stay available for normal automation. You can enable or disable each season independently in **Settings → Protect S1 / S2 / S3 recipe fish**. Seasonal fish themselves are always protected regardless of those toggles.
+<p align="center">
+  <img src="docs/screenshots/restriction-factors.png" alt="Settings tab: Restriction Factors checkboxes for Legendary, Mythic, 5-star, seasonal fish, S1/S2/S3 recipe fish and price-locked fish" width="88%">
+</p>
+<p align="center"><sub>Settings → Restriction Factors: every factor has its own checkbox; the price-lock factor is guarded by a confirmation dialog.</sub></p>
 
-When a cache or fresh price fetch is applied, every item over the threshold is written to the log as locked:
+> **Price protection guard:** fish priced above **$1.00** stay restricted by default.
+> - Turning **price-locked fish** OFF opens a warning dialog showing how many market items above the threshold would stop being restricted; **No** is the default button.
+> - Raising the **price-lock threshold** above `$1.00` also asks for confirmation. Lowering it (stricter) or re-enabling protection needs no confirmation.
+> - Every other factor toggles instantly with its checkbox — no dialogs.
+>
+> **What "OFF" means:** a disabled factor simply stops marking its fish as Restricted. Those fish then follow the normal Breed / Merge rules (same tier + same star for breeding; groups of 10 same tier + same star with `BreedCount = 0` for merging). Basic fish are never automated. Price protection, while ON, keeps any fish above the threshold restricted even if every other factor is off.
+
+When a cache or fresh price fetch is applied and price protection is ON, every item over the threshold is written to the log as locked:
 
 ```text
 PRICE LOCK: evaluated 240 market quotes at threshold $1.00; 13 items are above threshold and locked (restricted).
 PRICE LOCKED: Frostblue Ocean Sunfish [FS00033] 5★ lowest=$21.12 > $1.00 -> RESTRICTED (do not breed/merge)
+```
+
+With price protection turned off (after confirmation) the log says so instead:
+
+```text
+PRICE LOCK: evaluated 240 market quotes at threshold $1.00; 13 items are above threshold, but price-lock restriction is DISABLED in Settings -> not restricted by price.
 ```
 
 ---
@@ -221,7 +223,7 @@ Fresh fetches override the cache and are always available manually. A failed fet
 | **Seasonal Watchlist** | All seasonal fish and recipe data for Seasons 1–3: target, tier, season, role and purpose, plus a recipe reference panel (11 recipes, 46 watch types). |
 | **Steam Market Prices** | The full saved quote table (type, species, stars, USD price, lock flag, Steam price text, market hash name), fetch status and the manual fetch button. |
 | **Logs (English)** | Live color-coded log view with buttons to open the log folder, open the text log, or clear the view. |
-| **Settings** | Every path, port, threshold, delay, retry count, per-season protection toggle and the Dry-Run switch. |
+| **Settings** | Every path, port, threshold, delay, retry count, restriction-factor toggle, price-lock confirmation and the Dry-Run switch. |
 
 ---
 
@@ -236,7 +238,7 @@ Fresh fetches override the cache and are always available manually. A failed fet
 
 ### Run a release build
 
-1. Download `PCFishAutoFarmer-v1.0.0-win-x64.zip` from the [Releases](https://github.com/Sinamzz/PCFishAutoFarmer/releases) page and extract it anywhere writable.
+1. Download the latest `PCFishAutoFarmer-v*-win-x64.zip` from the [Releases](https://github.com/Sinamzz/PCFishAutoFarmer/releases) page and extract it anywhere writable. (A small framework-dependent `*-framework-dependent.zip` is also attached for PCs that already have the .NET 7 Desktop Runtime.)
 2. Start `PCFishAutoFarmer.exe`.
 3. Open **Settings** and confirm or browse the **PCFishFrida.exe path** (and optionally the `PCFish.exe` path, which is auto-detected from your Steam library folders).
 4. Leave **Dry-Run** checked for the first run: each cycle then opens the **Dry-Run Plan Review** window so you can inspect the plan and approve or reject it without any commands being sent.
@@ -274,10 +276,14 @@ All settings live in `PCFishAutoFarmer.settings.json` next to the executable and
 | `SteamAppId` | `4842670` | Steam app ID used for launching the game |
 | `LaunchGameViaSteam` | `true` | Launch the game through `steam://rungameid/...` when it is not running |
 | `CloseGameAfterCycle` | `false` | Close the game after each cycle |
-| `PriceLockUsd` | `1.00` | Fish whose lowest market price exceeds this USD value are price-locked |
+| `PriceLockUsd` | `1.00` | Price threshold used by price protection; raising it above `$1.00` asks for confirmation |
 | `PriceFetchOnStartup` | `true` | Fetch market prices on startup when the cache is older than 6 hours |
-| `ProtectSeason1Recipes` / `ProtectSeason2Recipes` | `false` / `false` | Protect Season 1 / Season 2 recipe fish |
-| `ProtectSeason3Recipes` | `true` | Protect the current season's recipe fish |
+| `ProtectLegendary` / `ProtectMythic` | `true` / `true` | Restrict Tier 4 / Tier 5 fish |
+| `ProtectFiveStar` | `true` | Restrict every 5★ fish |
+| `ProtectSeasonalFish` | `true` | Restrict seasonal fish (`Season > 0`) |
+| `ProtectPriceLocked` | `true` | Restrict fish priced above `PriceLockUsd`; turning it off asks for confirmation |
+| `ProtectSeason1Recipes` / `ProtectSeason2Recipes` | `false` / `false` | Restrict Season 1 / Season 2 recipe fish |
+| `ProtectSeason3Recipes` | `true` | Restrict the current season's recipe fish |
 | `RetryConnectAttempts` / `RetryConnectDelaySeconds` | `3` / `10` | Connection retry count and delay |
 | `RetryActionAttempts` / `RetryActionDelaySeconds` | `2` / `5` | Action retry count and delay |
 | `ActionIntervalSeconds` | `60` | Minimum spacing between game actions (the helper's `minInterval` is also enforced) |
@@ -373,7 +379,13 @@ Steam's per-item `priceoverview` endpoint is rate-limited. The fetcher throttles
 No. The app only talks to the Steam Community Market for public prices and to the local helper on `127.0.0.1`. Settings, caches and logs stay on your PC.
 
 **Which fish are used first for breeding?**
-Rare fish before Uncommon before Common, 4★ before 1★, and within a group the fish with the highest remaining breed count. A fish is never paired with a different tier or a different star rating.
+Groups are processed by highest tier first (Mythic → Legendary → Rare → Uncommon → Common) and highest stars first (5★ → 1★); within a group the fish with the highest remaining breed count are paired first. A fish is never paired with a different tier or a different star rating. With default settings the Legendary, Mythic and 5★ factors are on, so effectively Rare 4★ goes first and only 1★–4★ Common/Uncommon/Rare fish are used.
+
+**How do I change what ends up in Restricted Inventory?**
+Open **Settings → Restriction Factors**. Each category (Legendary, Mythic, 5★, Seasonal fish, S1/S2/S3 recipe fish, Price-locked fish) has its own checkbox, and saving immediately re-evaluates the inventory grids. Turning off price-locked fish or raising the threshold above `$1.00` opens a confirmation warning first; the other factors toggle freely.
+
+**What happens to a fish when I turn its restriction factor OFF?**
+It leaves Restricted Inventory and becomes eligible under the normal Breed / Merge rules. For example, turning off **5★ fish** lets 5★ Common/Uncommon/Rare fish be bred while they are not protected by any other enabled factor (seasonal, recipe, price lock). Basic fish are never eligible regardless of settings.
 
 **Can the app craft or synthesize seasonal fish?**
 No. It only tracks seasonal recipes in the watchlist and keeps protected ingredients out of automated actions. Crafting is left to you in-game.

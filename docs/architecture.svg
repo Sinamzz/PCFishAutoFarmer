@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" width="1200" height="480" role="img" aria-label="PCFish Auto Farmer architecture diagram">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#061726"/>
+      <stop offset="0.55" stop-color="#0a3049"/>
+      <stop offset="1" stop-color="#0d5668"/>
+    </linearGradient>
+    <radialGradient id="glowA" cx="0.1" cy="0" r="0.8">
+      <stop offset="0" stop-color="#3fd6e6" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#3fd6e6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowB" cx="0.95" cy="1" r="0.6">
+      <stop offset="0" stop-color="#c3a8ff" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#c3a8ff" stop-opacity="0"/>
+    </radialGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#7fe3ff"/>
+    </marker>
+    <marker id="arrowWarm" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#ffcf7a"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="480" rx="24" fill="url(#bg)"/>
+  <rect width="1200" height="480" rx="24" fill="url(#glowA)"/>
+  <rect width="1200" height="480" rx="24" fill="url(#glowB)"/>
+
+  <g font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif">
+    <rect x="24" y="24" width="686" height="432" rx="20" fill="#ffffff" fill-opacity="0.035" stroke="#7fe3ff" stroke-opacity="0.34" stroke-width="1.5"/>
+    <circle cx="48" cy="51" r="5" fill="#7fe3ff"/>
+    <text x="62" y="56" font-size="16" font-weight="700" fill="#eaf9ff">PCFish Auto Farmer</text>
+    <text x="238" y="56" font-size="12.5" font-weight="600" fill="#7fe3ff">WinForms · .NET 7</text>
+
+    <g stroke="#7fe3ff" stroke-opacity="0.7" stroke-width="1.8" fill="none" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M212 114 H260" marker-end="url(#arrow)"/>
+      <path d="M454 114 H500" marker-end="url(#arrow)"/>
+      <path d="M359 148 V168"/>
+      <path d="M119 168 H607"/>
+      <path d="M119 168 V182" marker-end="url(#arrow)"/>
+      <path d="M277 168 V182" marker-end="url(#arrow)"/>
+      <path d="M440 168 V182" marker-end="url(#arrow)"/>
+      <path d="M607 168 V182" marker-end="url(#arrow)"/>
+      <path d="M359 80 V54 H760 V232 H816" marker-end="url(#arrow)"/>
+      <path d="M290 80 V68 H33 V320 H40" marker-end="url(#arrow)" stroke-opacity="0.5"/>
+      <path d="M33 368 H252 V356" marker-end="url(#arrow)" stroke-opacity="0.5"/>
+      <path d="M139 348 V406 H760 V112 H816" marker-end="url(#arrow)"/>
+      <path d="M442 320 H770 V354 H816" marker-end="url(#arrow)"/>
+      <path d="M990 150 V194" marker-start="url(#arrowWarm)" marker-end="url(#arrowWarm)" stroke="#ffcf7a" stroke-opacity="0.85"/>
+    </g>
+
+    <g fill="#113a50" stroke="#7fe3ff" stroke-opacity="0.5" stroke-width="1.4">
+      <rect x="44" y="80" width="168" height="68" rx="12"/>
+      <rect x="264" y="80" width="190" height="68" rx="12"/>
+      <rect x="504" y="80" width="176" height="68" rx="12"/>
+      <rect x="44" y="186" width="150" height="62" rx="12"/>
+      <rect x="202" y="186" width="150" height="62" rx="12"/>
+      <rect x="360" y="186" width="160" height="62" rx="12" fill="#1a3d4d" stroke="#ffcf7a" stroke-opacity="0.55"/>
+      <rect x="528" y="186" width="158" height="62" rx="12"/>
+      <rect x="44" y="290" width="190" height="58" rx="12"/>
+      <rect x="252" y="290" width="190" height="58" rx="12"/>
+    </g>
+
+    <g fill="#144459" stroke="#7fe3ff" stroke-opacity="0.6" stroke-width="1.5">
+      <rect x="820" y="76" width="340" height="72" rx="14"/>
+      <rect x="820" y="318" width="340" height="72" rx="14" fill="#242347" stroke="#c3a8ff" stroke-opacity="0.6"/>
+    </g>
+    <rect x="820" y="196" width="340" height="72" rx="14" fill="#192f4c" stroke="#ffcf7a" stroke-opacity="0.6" stroke-width="1.5"/>
+
+    <g font-weight="700" fill="#f2fbff">
+      <text x="58" y="104" font-size="14">Scheduler</text>
+      <text x="280" y="104" font-size="14">AutomationEngine</text>
+      <text x="520" y="104" font-size="14">Local files</text>
+      <text x="58" y="208" font-size="13.5">Breed phase</text>
+      <text x="216" y="208" font-size="13.5">Merge phase</text>
+      <text x="374" y="208" font-size="13.5">Dry-Run Review</text>
+      <text x="542" y="208" font-size="13.5">Protection</text>
+      <text x="58" y="312" font-size="13.5">GameLauncher</text>
+      <text x="266" y="312" font-size="13.5">PriceFetcher</text>
+      <text x="838" y="103" font-size="14">Steam · PC FISH</text>
+      <text x="838" y="223" font-size="14" fill="#ffe1ad">PCFishFrida.exe helper</text>
+      <text x="838" y="345" font-size="14">Steam Community Market</text>
+    </g>
+
+    <g fill="#9cc5d8" font-size="11.2" font-weight="400">
+      <text x="58" y="121">random 10–15 min</text>
+      <text x="58" y="137">Skip Wait &amp; Run button</text>
+      <text x="280" y="121">fresh STATE each cycle</text>
+      <text x="280" y="137">plan · verify · log</text>
+      <text x="520" y="121">price cache · seasonal</text>
+      <text x="520" y="137">logs · history</text>
+      <text x="58" y="225">same tier + same star</text>
+      <text x="58" y="240">until hearts run out</text>
+      <text x="216" y="225">10 fish · same tier/star</text>
+      <text x="216" y="240">every fish bc = 0</text>
+      <text x="374" y="225">Approve / Reject plan</text>
+      <text x="374" y="240">no commands sent</text>
+      <text x="542" y="225">restriction factors</text>
+      <text x="542" y="240">price lock · seasonal</text>
+      <text x="58" y="330">Steam launch · 60s grace</text>
+      <text x="266" y="330">HTML seed + priceoverview</text>
+      <text x="838" y="124">PCFish.exe · app 4842670</text>
+      <text x="838" y="140">inventory · hearts · actions</text>
+      <text x="838" y="244" fill="#ffe1ad">localhost TCP 127.0.0.1:27778</text>
+      <text x="838" y="260" fill="#ffe1ad">state / BREED / MERGE protocol</text>
+      <text x="838" y="366">USD prices · 240 market items</text>
+      <text x="838" y="382">cached locally and locked by threshold</text>
+    </g>
+
+    <g fill="#bfe6f5" font-size="11.2" font-weight="600">
+      <text x="565" y="46" text-anchor="middle" fill="#ffe1ad">localhost TCP 127.0.0.1:27778</text>
+      <text x="1002" y="177">live state · actions</text>
+      <text x="470" y="311">USD market prices (HTML + priceoverview)</text>
+      <text x="300" y="399">steam://rungameid/4842670</text>
+      <text x="470" y="108" fill="#9cc5d8" font-weight="400" font-size="10.5">written by engine</text>
+    </g>
+  </g>
+  <rect x="1" y="1" width="1198" height="478" rx="23" fill="none" stroke="#ffffff" stroke-opacity="0.1" stroke-width="2"/>
+</svg>
