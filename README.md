@@ -38,7 +38,12 @@ Nothing is a black box: every rule is explicit, every decision is written to a t
 | **Seven-tab GUI** | Dashboard, Inventory, Restricted Inventory, Seasonal Watchlist, Steam Market Prices, Logs and Settings. |
 | **Safe by default** | Configurable thresholds, retries, state-diff verification after every action and full settings persistence. |
 | **Dry-Run plan review** | In Dry-Run mode, every cycle opens a **Dry-Run Plan Review** window listing what the farmer would do; approve or reject the plan and the scheduler continues to the next cycle. Nothing is ever sent to the game. |
-| **24-hour history viewer** | In the **Logs** tab, **Last 24h History** opens a window with every breed and merge from the last 24 hours, drawn with fish icons. Breeds are green, merges are purple with the ten merged fish, **Details** expands parents/offspring or every merged fish on the same page, new entries are bold and already-seen entries are dimmed gray. |
+| **24-hour history viewer** | In the **Logs** tab, a **Last 24h History** button opens every breed and merge from the last 24 hours, drawn with fish icons. Breeds are green, merges are purple with the ten merged fish, **Details** expands parents/offspring or every merged fish on the same page, new entries are bold and already-seen entries are dimmed gray. |
+| **Custom time range** | A numeric **hours** box right next to the History button picks any range (1–8760 hours, default **24**), and an **All History** button shows every breed and merge ever recorded. |
+| **Auto recovery watchdog** | If the Frida/game connection drops and retries fail, the app keeps retrying every 15 seconds for **5 minutes**; after that it closes and relaunches PC Fish through Steam. Up to **5 game restarts** are attempted. If it still cannot connect after the 5th restart, auto stops completely and an in-app notification reports that all 5 restart attempts failed. |
+| **Persian UI (RTL)** | **Settings → Language** switches the interface between **English** and **فارسی** immediately (layout mirrors to right-to-left). Fish names, **Breed**, **Merge**, **Dry-Run**, tiers and other technical terms stay in English; log output stays English too. |
+| **App icon** | A proper multi-size Windows icon (the hand-drawn fish mark, 16–256 px) is embedded in the EXE and used by the main window, dialogs and taskbar. |
+| **Full-cycle phases** | Each cycle keeps breeding until all hearts are spent (or no legal pair remains) and merges every eligible group of 10; transient `game_state` replies are re-verified from fresh state instead of ending the phase early. |
 | **Fresh start on launch / Start** | Closing and reopening the app (or pressing **Start Auto** again while it is waiting) resets the interval to zero: the first cycle runs immediately and a fresh 10–15 minute interval starts after it. |
 
 ---
@@ -67,6 +72,11 @@ Nothing is a black box: every rule is explicit, every decision is written to a t
   <img src="docs/screenshots/history-details.png" alt="Expanded merge details showing all ten merged fish and the result fish with icons" width="72%">
 </p>
 <p align="center"><sub>Details expands in place: for a merge it lists every merged fish and the result fish with icons; for a breed it shows both parents and the offspring.</sub></p>
+
+<p align="center">
+  <img src="docs/screenshots/persian-dashboard.png" alt="Persian user interface with right-to-left dashboard layout" width="72%">
+</p>
+<p align="center"><sub>Persian interface (RTL): switch from <b>Settings → Language</b>. Fish names, Breed / Merge and technical terms stay in English.</sub></p>
 
 <p align="center"><sub>Captured in Dry-Run mode with sample history data. Inventory IDs and prices are shown for demonstration.</sub></p>
 
@@ -128,7 +138,8 @@ Breeding is the first phase of every cycle and follows a strict priority order:
    - hearts before → after are logged,
    - the child's species, tier, stars and `bc/bm` are logged,
    - a child that falls under a protection rule is immediately flagged and listed in **Restricted Inventory**.
-6. The phase ends when hearts reach `0`, no legal pair remains, or the per-cycle limits are reached.
+6. **The phase runs until every heart is spent**: a normal cycle keeps breeding through all remaining hearts (e.g. 5 breeds when 5 hearts are available) or until no legal pair remains. A failed/rejected attempt only excludes those two parents for the rest of the cycle and moves on to the next legal pair.
+7. When the game answers with a transient error such as `game_state` even though the action may have been applied, the engine waits briefly and re-reads state; if the state diff confirms the parents/child changed, the breed counts as successful and the phase continues. Only **5 consecutive unverified failures** (or connection loss) end the phase, leaving any unused hearts for the next cycle. Per-cycle caps from Settings (`MaxBreedsPerCycle`, `MaxActionsPerCycle`) still apply.
 
 Example log output:
 
@@ -149,7 +160,7 @@ Merging runs **after** breeding and only accepts complete, homogeneous groups:
 - **10 fish per group** — no partial groups, no mixing.
 - Fish flagged as `pl` or `lk`, and every Restricted fish, are excluded.
 
-Groups are processed from highest tier and highest stars downward. For every merge the app logs the ten consumed fish, waits for the server response, refreshes state and logs the resulting fish:
+Groups are processed from highest tier and highest stars downward. **Every eligible group is merged in the same cycle** — the phase only ends when no complete group of ten remains (or the per-cycle cap / 5 consecutive unverified failures is hit). A failed group is excluded for the rest of the cycle and the next group is tried; transient error replies are re-checked against fresh state after a short delay. For every merge the app logs the ten consumed fish, waits for the server response, refreshes state and logs the resulting fish:
 
 ```text
 MERGE OK: consumed 10/10 fish | resultOk=True msg=Success
@@ -234,25 +245,56 @@ Fresh fetches override the cache and are always available manually. A failed fet
 | **Restricted Inventory** | Read-only list of every fish the automation will never touch, with the reasons spelled out. |
 | **Seasonal Watchlist** | All seasonal fish and recipe data for Seasons 1–3: target, tier, season, role and purpose, plus a recipe reference panel (11 recipes, 46 watch types). |
 | **Steam Market Prices** | The full saved quote table (type, species, stars, USD price, lock flag, Steam price text, market hash name), fetch status and the manual fetch button. |
-| **Logs (English)** | Live log view with buttons to open the last 24 hours of breed/merge history, open the log folder, open the text log, or clear the view. |
-| **Settings** | Every path, port, threshold, delay, retry count, restriction-factor toggle, price-lock confirmation and the Dry-Run switch. |
+| **Logs (English)** | Live log view with the **History** controls (hours box, range history button, **All History**), open log folder, open log file and clear view. The log text itself always stays English. |
+| **Settings** | Every path, port, threshold, delay, retry count, language selector, recovery watchdog options, restriction-factor toggle, price-lock confirmation and the Dry-Run switch. |
 
 ---
 
-## Last 24 hours history
+## Last 24 hours history (and any other range)
 
-The **Logs (English)** tab has a **Last 24h History** button. It opens the **Breed & Merge History — Last 24 Hours** window on the same page:
+The **Logs (English)** tab has a range control group:
 
-- **Only actions from the last 24 hours** are listed, newest first (every `breed` and `merge` record from `PCFishAutoFarmer.history.jsonl`; Dry-Run plans and older records are excluded).
+- A **number box** for the hours to look back (default **24**, range 1–8760); saving it stores `HistoryHours` in settings.
+- The blue **Last 24h History** button opens the history window for the number of hours currently in the box (the label follows the box, e.g. `Last 6h History`).
+- The **All History** button opens the same window with **every** breed and merge ever recorded, no time cutoff.
+
+Inside the **Breed & Merge History** window:
+
+- **Actions are listed newest first** from `PCFishAutoFarmer.history.jsonl` (every `breed` and `merge` record; Dry-Run plans are not included).
 - **Breeds and merges are visually separated:** every breed card has a green accent and `BREED` badge, every merge card has a purple accent and `MERGE` badge.
 - **Fish icons everywhere:** each fish is drawn with a species-colored fish icon (tier-colored ring) next to its name, tier, stars and `bc/bm`.
 - **Details** (or clicking the card) expands it in place:
   - **BREED** → Parent A, Parent B and the Offspring with icons, tier, stars, `bc/bm`, type and id, plus request id, hearts before → after, `resultOk`, `verified` and the game message.
   - **MERGE** → the summary row already shows the ten merged fish icons, the merged-fish names with counts, and the result fish; expanding lists all ten merged fish with icons and ids, the result fish, consumed count, `resultOk`, `verified` and the game message.
-- **Seen / unseen marking:**
-  - Entries added since your previous visit are **bold** with a **NEW** badge and vivid icons.
-  - Opening the window counts every shown entry as **seen**: the state is saved to `PCFishAutoFarmer.history_seen.json` (`LastViewedUtc`), and on the next visit those entries are dimmed gray with grayscale icons.
-  - Anything created after that timestamp stays bold on the next visit. The header shows `NEW` vs `Seen` counts and the previous view time.
+- **Seen / unseen marking is tracked per entry:** each record has a stable key stored in `PCFishAutoFarmer.history_seen.json` (`SeenKeys`) together with `LastViewedUtc`.
+  - Entries not in `SeenKeys` yet are **bold** with a **NEW** badge and vivid icons.
+  - Opening the window adds every shown entry to `SeenKeys`, so next time those entries are dimmed gray with grayscale icons.
+  - Anything created after that stays bold until seen. Because keys are per entry, viewing a 24-hour range does not mark older entries as seen — they still appear bold the first time you open **All History**.
+  - The header shows `NEW` vs `Seen` counts and the previous view time.
+
+---
+
+## Connection recovery watchdog
+
+If the connection to the Frida helper or the game drops:
+
+1. The cycle retries the connection using the configured attempts (`RetryConnectAttempts`, `RetryConnectDelaySeconds`). If it cannot read a ready state either, the failure clock starts.
+2. The app keeps retrying every **15 seconds** for **5 minutes** (`ConnectionRecoveryGraceSeconds`, default `300`). If the connection returns within that window, recovery is logged and the restart counter resets.
+3. If still disconnected after 5 minutes, the app closes PC Fish (graceful close, then force if needed), kills the Frida helper processes, relaunches the game through Steam, waits for the process and the 60-second attach grace, and tries to connect again. This counts as **game restart 1**.
+4. The 5-minute retry window repeats; up to **5 game restarts** (`MaxGameRestarts`) are attempted in total.
+5. If the 5th restart still cannot connect to Frida, **auto stops completely** (it does not keep cycling) and an **in-app notification banner** appears: *"Tried 5 times to restart the game and reconnect to Frida, but it did not work. Auto stopped."* The event is also written to the log and events file. Pressing **Start Auto** manually resets the counters and tries again.
+
+If a worker or game-state failure happens in the middle of a cycle, the engine schedules the recovery attempt immediately instead of waiting for the next random interval.
+
+---
+
+## Language: English / فارسی (RTL)
+
+Open **Settings → Language** and choose **English** or **فارسی**, then click **Save Settings**. The interface rebuilds immediately in the selected language; Persian uses a right-to-left mirrored layout (tabs, dashboard, grids, dialogs, plan review and history windows).
+
+- Fish names, species codes, **Breed**, **Merge**, **Dry-Run**, **Tier**, star ratings (`★`), `bc/bm` and other technical terms stay in English so they match the game and the logs.
+- The log output and log files stay English in both languages; the log viewer itself keeps left-to-right text.
+- The choice is saved as `Language` (`"en"` or `"fa"`) in `PCFishAutoFarmer.settings.json`.
 
 ---
 
@@ -315,11 +357,15 @@ All settings live in `PCFishAutoFarmer.settings.json` next to the executable and
 | `ProtectSeason3Recipes` | `true` | Restrict the current season's recipe fish |
 | `RetryConnectAttempts` / `RetryConnectDelaySeconds` | `3` / `10` | Connection retry count and delay |
 | `RetryActionAttempts` / `RetryActionDelaySeconds` | `2` / `5` | Action retry count and delay |
+| `ConnectionRecoveryGraceSeconds` | `300` | How long (seconds) to keep retrying a lost Frida/game connection before closing and relaunching the game (default 5 minutes) |
+| `MaxGameRestarts` | `5` | Maximum game restarts per outage; after the 5th failed attempt auto stops and an in-app notification is shown |
 | `ActionIntervalSeconds` | `60` | Minimum spacing between game actions (the helper's `minInterval` is also enforced) |
 | `MaxBreedsPerCycle` | `25` | Cap on successful breeds per cycle |
 | `MaxMergesPerCycle` | `30` | Cap on successful merges per cycle |
 | `MaxActionsPerCycle` | `60` | Overall action cap per cycle |
 | `DryRun` | `false` | Build a plan only and open the Dry-Run Plan Review window each cycle; never send `BREED` or `MERGE` |
+| `HistoryHours` | `24` | Default hour range used by the History button in the Logs tab (1–8760) |
+| `Language` | `"en"` | Interface language: `"en"` (English) or `"fa"` (فارسی, RTL) — applied immediately after saving |
 
 ### Skip Wait & Run, Start Auto and app relaunch
 
@@ -342,7 +388,7 @@ Everything is stored beside the executable:
 | `PCFishAutoFarmer.log` | Human-readable English text log (shown in the Logs tab) |
 | `PCFishAutoFarmer.events.jsonl` | Structured lifecycle events |
 | `PCFishAutoFarmer.history.jsonl` | Per-action history for every breed and merge (parents, child, hearts, verification) |
-| `PCFishAutoFarmer.history_seen.json` | Last time the 24-hour history window was opened (`LastViewedUtc`) — drives bold/new vs dimmed/seen |
+| `PCFishAutoFarmer.history_seen.json` | Per-entry seen keys (`SeenKeys`) and last view time (`LastViewedUtc`) - drives bold/new vs dimmed/seen in every history range |
 | `PCFishAutoFarmer.selftest.log` | Output of command-line self-tests |
 
 Log lines cover connection attempts, state summaries, breed parents and offspring, merge materials and results, heart changes, verification, price fetch progress, price locks, seasonal protection and schedule decisions.
@@ -394,11 +440,13 @@ The build output appears in `bin\Release\net7.0-windows\` and the publish output
 | `WorkerClient.cs` | Frida helper process management and localhost JSON protocol |
 | `GameLauncher.cs` | Process detection, Steam launch, attach grace, optional close |
 | `AutomationEngine.cs` | Scheduler, retries, breed/merge phases, dry-run plan collection, verification, logging |
-| `MainForm.cs` | Seven-tab WinForms interface |
+| `MainForm.cs` | Seven-tab WinForms interface (English / Persian RTL, notification banner, live UI rebuild on language change) |
+| `Localization.cs` | English → Persian dictionary, control-tree localizer and log/format string helpers |
 | `PlanReviewDialog.cs` | Dry-Run plan review window (Approve / Reject) |
-| `HistoryModels.cs` | 24-hour breed/merge history parser and seen-state persistence |
-| `HistoryViewerForm.cs` | Last-24h history window (action cards, in-place Details, seen/unseen styling) |
+| `HistoryModels.cs` | Breed/merge history parser (any hour range or all history) and per-entry seen-state persistence |
+| `HistoryViewerForm.cs` | History window (action cards, in-place Details, seen/unseen styling, fish icons) |
 | `FishIconFactory.cs` | Procedural fish icons and tier rings used by the history window |
+| `app.ico` | Multi-size application icon (16–256 px, hand-drawn fish mark) embedded in the EXE and windows |
 | `SelfTest.cs` | Command-line self-test modes |
 
 ---
@@ -432,8 +480,20 @@ No. It skips the current wait for one cycle only: the cycle starts right away, a
 **Does restarting the app or pressing Start Auto remember the old countdown?**
 No. The remaining wait is never saved across restarts. Reopening the app (with `AutoRun` on) resets the interval to zero and starts the first cycle immediately; pressing **Start Auto** while the scheduler is already running and waiting does the same. After that cycle, a fresh random 10–15 minute interval is chosen. If the price cache is stale, it is refreshed in the background without delaying that first cycle.
 
-**How does the Last 24h History window decide what is bold or dimmed?**
-It compares each breed/merge timestamp against `LastViewedUtc` in `PCFishAutoFarmer.history_seen.json`. When the window opens, entries newer than the previous view are shown bold with a `NEW` badge; then `LastViewedUtc` is set to the current time so those entries appear dimmed gray on the next visit, while anything created later stays bold until you open the window again.
+**How does the History window decide what is bold or dimmed?**
+Each breed/merge record gets a stable key (`timestamp + action + request id + fish ids`). Keys of every shown entry are added to `SeenKeys` in `PCFishAutoFarmer.history_seen.json`, and `LastViewedUtc` is updated. On the next open, entries whose key is not in `SeenKeys` are bold with a `NEW` badge; entries already in `SeenKeys` are dimmed gray. Because tracking is per entry, viewing a 24-hour range does not hide older unseen entries later when you open **All History**.
+
+**How do I change how many hours the History button shows, or see everything?**
+In the **Logs** tab, set the numeric **hours** box next to the blue History button (default `24`, 1–8760). The button label follows it (e.g. `Last 6h History`). Click **All History** to ignore the time cutoff and show every recorded breed and merge.
+
+**What happens if Frida or the game disconnects and cannot recover?**
+The app retries for 5 minutes, then closes and relaunches PC Fish via Steam. If it still cannot connect after 5 such restarts, auto stops completely and an in-app notification says that 5 restarts were tried and failed. Both the 5-minute grace and the 5-restart limit are configurable in Settings (`Reconnect grace before game restart (s)` and `max restarts`). Pressing Start Auto manually after that resets the counters.
+
+**How do I switch the app to Persian? When does it apply?**
+Open **Settings → Language**, choose **فارسی** (or **English**), and click **Save Settings**. The entire interface rebuilds immediately in the chosen language; Persian uses a right-to-left layout. Fish names, Breed/Merge, Tier, stars and other game terms stay in English, and log output remains English.
+
+**Do I need to do anything for the app icon?**
+No. `app.ico` is embedded in `PCFishAutoFarmer.exe` as the application icon and is also assigned to the main window and dialogs, so Explorer, the taskbar and the title bar show the fish mark automatically.
 
 **Where do the fish icons in the history window come from?**
 They are generated procedurally by `FishIconFactory.cs` from each fish's species code and star rating (species-colored fish shape with a tier-colored ring), so no external image files or game assets are needed.
