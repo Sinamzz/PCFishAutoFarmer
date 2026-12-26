@@ -1,5 +1,5 @@
 param(
-    [string]$Version = '1.4.0',
+    [string]$Version = '1.5.0',
     [string]$Runtime = 'win-x64'
 )
 
@@ -23,6 +23,11 @@ if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXIT
 
 Copy-Item (Join-Path $root 'README.md') $publish -Force
 Copy-Item (Join-Path $root 'LICENSE') $publish -Force
+$helper = Join-Path $root 'helper\PCFishFrida.exe'
+if (-not (Test-Path $helper)) { throw "Missing bundled helper: $helper" }
+if (-not (Test-Path (Join-Path $publish 'PCFishFrida.exe'))) {
+    Copy-Item $helper (Join-Path $publish 'PCFishFrida.exe') -Force
+}
 Get-ChildItem $publish -Filter '*.pdb' | Remove-Item -Force
 
 if (Test-Path $zip) { Remove-Item $zip -Force }
