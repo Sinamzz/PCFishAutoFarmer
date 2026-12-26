@@ -24,6 +24,7 @@ public sealed class FishRow
     public string Protection { get; set; } = "";
     public string Cooldown { get; set; } = "";
     public bool IsRestricted { get; set; }
+    public bool IsManualOverride { get; set; }
     public bool IsEligibleBreed { get; set; }
     public bool IsEligibleMerge { get; set; }
     public string SearchText { get; set; } = "";
@@ -62,9 +63,10 @@ public sealed class MainForm : Form
     private readonly ToolTip _tips = new();
 
     private Label _lblTitle = null!;
-    private Button _btnStart = null!, _btnStop = null!, _btnRunNow = null!, _btnFetch = null!;
+    private Button _btnStart = null!, _btnStop = null!, _btnRunNow = null!, _btnFetch = null!, _btnAbout = null!;
+    private LinkLabel _lnkProfile = null!;
     private Label _lblStatus = null!, _lblPhase = null!, _lblConnection = null!, _lblCycle = null!, _lblNextRun = null!;
-    private Label _lblHearts = null!, _lblCounts = null!, _lblProtected = null!, _lblPrice = null!, _lblLastCycle = null!, _lblDryRun = null!;
+    private Label _lblHearts = null!, _lblCounts = null!, _lblProtected = null!, _lblPrice = null!, _lblLastCycle = null!, _lblDryRun = null!, _lblTasks = null!;
     private StatusStrip _statusStrip = null!;
     private ToolStripStatusLabel _stripStatus = null!, _stripNext = null!, _stripPrice = null!;
 
@@ -73,6 +75,8 @@ public sealed class MainForm : Form
     private Label _lblInventorySummary = null!;
     private DataGridView _gridAll = null!, _gridRestricted = null!, _gridPrices = null!, _gridSeasonal = null!;
     private TextBox _txtRecipes = null!;
+    private Button _btnUnrestrict = null!, _btnRefreshRestrictions = null!;
+    private Label _lblRestrictionOverrides = null!;
 
     private Button _btnFetchMarket = null!;
     private Label _lblMarketStatus = null!, _lblMarketSummary = null!;
@@ -80,7 +84,7 @@ public sealed class MainForm : Form
     private TextBox _txtLog = null!;
     private NumericUpDown _numHistoryHours = null!;
     private Button _btnHistory = null!, _btnAllHistory = null!;
-    private ComboBox _cmbLanguage = null!;
+    private ComboBox _cmbLanguage = null!, _cmbCycleTasks = null!;
     private NumericUpDown _numRecoveryGrace = null!, _numMaxRestarts = null!;
     private Panel _notifyPanel = null!;
     private Label _lblNotify = null!;
@@ -167,11 +171,13 @@ public sealed class MainForm : Form
         _btnStop = MakeHeaderButton("Stop", Color.FromArgb(190, 60, 60));
         _btnRunNow = MakeHeaderButton("Skip Wait && Run", Color.FromArgb(49, 110, 190));
         _btnFetch = MakeHeaderButton("Fetch Steam Prices", Color.FromArgb(120, 88, 180));
-        buttons.Controls.AddRange(new Control[] { _btnStart, _btnStop, _btnRunNow, _btnFetch });
+        _btnAbout = MakeHeaderButton("About", Color.FromArgb(70, 86, 106));
+        buttons.Controls.AddRange(new Control[] { _btnStart, _btnStop, _btnRunNow, _btnFetch, _btnAbout });
         _tips.SetToolTip(_btnRunNow, "Ignore the current interval wait: start the next cycle right now, then wait a fresh random interval afterwards.");
         _tips.SetToolTip(_btnStart, "Start the auto scheduler. If it is already running and waiting, resets the interval to zero and starts a cycle immediately.");
         _tips.SetToolTip(_btnStop, "Stop the auto scheduler after cancelling any active wait.");
         _tips.SetToolTip(_btnFetch, "Fetch fresh USD prices for the whole PC FISH market and refresh price locks.");
+        _tips.SetToolTip(_btnAbout, "About PCFish Auto Farmer and the developer's GitHub profile.");
         header.Controls.Add(buttons);
         header.Controls.Add(_lblTitle);
 
@@ -320,14 +326,30 @@ public sealed class MainForm : Form
         var title = new Label { Text = "Automation Status", Font = new Font("Segoe UI", 13f, FontStyle.Bold), ForeColor = Color.FromArgb(24, 38, 62), AutoSize = true, Location = new Point(20, 16) };
         card.Controls.Add(title);
 
-        int y = 62;
+        _lnkProfile = new LinkLabel
+        {
+            Text = "GitHub: @Sinamzz",
+            AutoSize = true,
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            LinkColor = Color.FromArgb(46, 110, 170),
+            ActiveLinkColor = Color.FromArgb(120, 60, 170),
+            VisitedLinkColor = Color.FromArgb(46, 110, 170),
+            LinkBehavior = LinkBehavior.HoverUnderline,
+            Cursor = Cursors.Hand,
+            Location = new Point(900, 20)
+        };
+        _lnkProfile.LinkClicked += (_, _) => OpenExternalUrl(AppInfo.ProfileUrl);
+        _tips.SetToolTip(_lnkProfile, "Open the developer's GitHub profile: " + AppInfo.ProfileUrl);
+        card.Controls.Add(_lnkProfile);
+
+        int y = 60;
         Label AddRow(string caption, out Label valueLabel)
         {
             var cap = new Label { Text = caption, ForeColor = Color.FromArgb(100, 112, 130), AutoSize = true, Location = new Point(22, y), Font = new Font("Segoe UI", 10f) };
             valueLabel = new Label { Text = "—", ForeColor = Color.FromArgb(24, 38, 62), AutoSize = true, Location = new Point(230, y), Font = new Font("Segoe UI", 10f, FontStyle.Bold) };
             card.Controls.Add(cap);
             card.Controls.Add(valueLabel);
-            y += 32;
+            y += 30;
             return cap;
         }
 
@@ -341,12 +363,13 @@ public sealed class MainForm : Form
         AddRow("Restricted inventory:", out _lblProtected);
         AddRow("Steam prices:", out _lblPrice);
         AddRow("Last completed cycle:", out _lblLastCycle);
+        AddRow("Cycle tasks:", out _lblTasks);
         AddRow("Safety mode:", out _lblDryRun);
 
         var info = new Label
         {
             AutoSize = false,
-            Bounds = new Rectangle(22, y + 16, 1060, 150),
+            Bounds = new Rectangle(22, y + 14, 1060, 136),
             ForeColor = Color.FromArgb(80, 94, 114),
             Text = "Rules:\r\n" +
                    "• Breed only same-tier + same-star pairs, highest tier and stars first; continues until hearts run out.\r\n" +
@@ -356,6 +379,11 @@ public sealed class MainForm : Form
         };
         info.Font = new Font("Segoe UI", 9f);
         card.Controls.Add(info);
+        card.Resize += (_, _) =>
+        {
+            if (_lnkProfile == null || _lnkProfile.IsDisposed) return;
+            _lnkProfile.Location = new Point(Math.Max(20, card.ClientSize.Width - 20 - _lnkProfile.Width), 20);
+        };
         page.Controls.Add(card);
         return page;
     }
@@ -401,12 +429,43 @@ public sealed class MainForm : Form
         var note = new Label
         {
             Dock = DockStyle.Top,
-            Height = 44,
+            Height = 64,
             BackColor = Color.FromArgb(255, 243, 224),
             ForeColor = Color.FromArgb(130, 74, 0),
-            Padding = new Padding(10, 8, 10, 0),
-            Text = "READ-ONLY SAFE LIST — automation will NEVER breed, merge, or export these fish.\r\nProtected by the restriction factors enabled in Settings (defaults: Legendary, Mythic, 5★, seasonal fish, Season 3 recipe fish, price-locked fish above $1.00)."
+            Padding = new Padding(10, 6, 10, 0),
+            Text = "AUTOMATION NEVER TOUCHES RESTRICTED FISH.\r\nProtected by the restriction factors enabled in Settings (defaults: Legendary, Mythic, 5★, seasonal fish, Season 3 recipe fish, price-locked fish above $1.00).\r\nSelect a fish and click 'Un-restrict Selected' to allow that single fish, or 'Refresh Rules' to re-apply every rule and re-restrict everything."
         };
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 42, WrapContents = false, BackColor = Color.White, Padding = new Padding(8, 5, 8, 4) };
+        _btnUnrestrict = new Button
+        {
+            Text = "Un-restrict Selected",
+            AutoSize = true,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(46, 110, 170),
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+            UseVisualStyleBackColor = false,
+            Margin = new Padding(0, 0, 8, 0)
+        };
+        _btnUnrestrict.FlatAppearance.BorderSize = 0;
+        _btnRefreshRestrictions = new Button
+        {
+            Text = "Refresh Rules",
+            AutoSize = true,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(190, 60, 60),
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+            UseVisualStyleBackColor = false,
+            Margin = new Padding(0, 0, 8, 0)
+        };
+        _btnRefreshRestrictions.FlatAppearance.BorderSize = 0;
+        _lblRestrictionOverrides = new Label { AutoSize = true, Margin = new Padding(6, 8, 0, 0), ForeColor = Color.FromArgb(80, 94, 114) };
+        bar.Controls.AddRange(new Control[] { _btnUnrestrict, _btnRefreshRestrictions, _lblRestrictionOverrides });
+        _tips.SetToolTip(_btnUnrestrict, "Manually un-restrict the selected fish: it leaves Restricted Inventory and follows normal Breed/Merge rules (Basic fish can never be automated).");
+        _tips.SetToolTip(_btnRefreshRestrictions, "Clear every manual un-restrict override and re-apply all restriction rules from Settings to the whole inventory.");
         _gridRestricted = CreateGrid();
         AddColumns(_gridRestricted, new[]
         {
@@ -419,6 +478,7 @@ public sealed class MainForm : Form
                 e.CellStyle!.ForeColor = Color.FromArgb(170, 40, 40);
         };
         page.Controls.Add(_gridRestricted);
+        page.Controls.Add(bar);
         page.Controls.Add(note);
         return page;
     }
@@ -594,7 +654,7 @@ public sealed class MainForm : Form
             y += 34;
         }
 
-        var section1 = new Label { Text = "Connection & Game Launch", Font = new Font("Segoe UI", 10f, FontStyle.Bold), ForeColor = Color.FromArgb(24, 38, 62), Location = new Point(16, y), AutoSize = true };
+        var section1 = new Label { Text = "Connection & Game Launch", UseMnemonic = false, Font = new Font("Segoe UI", 10f, FontStyle.Bold), ForeColor = Color.FromArgb(24, 38, 62), Location = new Point(16, y), AutoSize = true };
         panel.Controls.Add(section1); y += 28;
 
         _cmbLanguage = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170 };
@@ -668,8 +728,20 @@ public sealed class MainForm : Form
         _tips.SetToolTip(_chkDryRun, "When enabled, each cycle shows a review window with the planned breeds and merges. Approving or rejecting only continues to the next cycle; no game commands are sent.");
         y += 38;
 
-        var section2 = new Label { Text = "Scheduling & Safety", Font = new Font("Segoe UI", 10f, FontStyle.Bold), ForeColor = Color.FromArgb(24, 38, 62), Location = new Point(16, y), AutoSize = true };
+        var section2 = new Label { Text = "Scheduling & Safety", UseMnemonic = false, Font = new Font("Segoe UI", 10f, FontStyle.Bold), ForeColor = Color.FromArgb(24, 38, 62), Location = new Point(16, y), AutoSize = true };
         panel.Controls.Add(section2); y += 28;
+
+        _cmbCycleTasks = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
+        _cmbCycleTasks.Items.AddRange(new object[] { "Breed + Merge (both)", "Breed only", "Merge only" });
+        _cmbCycleTasks.SelectedIndex = (_settings.EnableBreed, _settings.EnableMerge) switch
+        {
+            (true, true) => 0,
+            (true, false) => 1,
+            (false, true) => 2,
+            _ => 0
+        };
+        AddRow("Tasks to run each cycle:", _cmbCycleTasks, 16, 200);
+        _tips.SetToolTip(_cmbCycleTasks, "Choose which phases run in every cycle: Breed only, Merge only, or both. Disabled phases are skipped completely (and left out of Dry-Run plans).");
 
         _numMinDelay = AddNum(_settings.MinDelayMinutes, 1, 1440, 222, y, 90);
         _numMaxDelay = AddNum(_settings.MaxDelayMinutes, 1, 1440, 330, y, 90);
@@ -811,6 +883,17 @@ public sealed class MainForm : Form
         _txtSearch.TextChanged += (_, _) => ApplyInventoryFilter();
         _cmbFilter.SelectedIndexChanged += (_, _) => ApplyInventoryFilter();
         _chkProtectPrice.CheckedChanged += (_, _) => PriceProtectionCheckChanged();
+        _btnAbout.Click += (_, _) =>
+        {
+            try
+            {
+                using var dlg = new AboutDialog();
+                dlg.ShowDialog(this);
+            }
+            catch (Exception ex) { Logger.Write("ABOUT: failed to open window: " + ex.Message); }
+        };
+        _btnUnrestrict.Click += (_, _) => UnrestrictSelectedFish();
+        _btnRefreshRestrictions.Click += (_, _) => RefreshRestrictionRules();
 
         Logger.LineWritten += OnLogLine;
         _engine.PlanApprovalRequested += ShowPlanReviewAsync;
@@ -888,6 +971,66 @@ public sealed class MainForm : Form
             Logger.Write("UI: manual price fetch error: " + ex.Message);
         }
         UiThread(() => { RefreshMarketGrid(); RefreshAllData(); UpdateDashboard(); });
+    }
+
+    private static void OpenExternalUrl(string url)
+    {
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch (Exception ex) { Logger.Write($"LINK: could not open {url}: {ex.Message}"); }
+    }
+
+    private void UnrestrictSelectedFish()
+    {
+        try
+        {
+            if (_gridRestricted?.CurrentRow?.DataBoundItem is not FishRow row)
+            {
+                MessageBox.Show(this, L.T("Select a restricted fish in the list first."), L.T("Un-restrict fish"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            var fish = _engine.LastFish.FirstOrDefault(f => string.Equals(f.id, row.Id, StringComparison.OrdinalIgnoreCase));
+            if (fish == null)
+            {
+                MessageBox.Show(this, L.T("This fish is no longer in the current inventory snapshot."), L.T("Un-restrict fish"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            var info = _protection.Evaluate(fish, includePrice: true);
+            string msg = L.IsFa
+                ? $"ماهی «{fish.Name}» {fish.TierName} {fish.Grade}★ (id={fish.ShortId}) را از لیست Restricted خارج کنیم؟\r\n\r\nدلیل‌های فعلی: {info.ReasonText}\r\n\r\nاین ماهی دیگر Restricted نیست و طبق قوانین عادی Breed/Merge می‌تواند انتخاب شود (ماهی Basic هیچ‌وقت انتخاب نمی‌شود). با دکمهٔ Refresh Rules می‌توانی همه‌چیز را دوباره بر اساس قوانین Restricted کنی."
+                : $"Un-restrict \"{fish.Name}\" {fish.TierName} {fish.Grade}★ (id={fish.ShortId})?\r\n\r\nCurrent reasons: {info.ReasonText}\r\n\r\nThis fish will no longer be Restricted and follows normal Breed/Merge rules (Basic fish are never automated). Use Refresh Rules to re-apply all rules to everything.";
+            if (MessageBox.Show(this, msg, L.T("Un-restrict selected fish"), MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (_protection.AllowFish(fish))
+            {
+                RefreshAllData();
+                UpdateDashboard();
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Write("RESTRICTED: un-restrict selected failed: " + ex.Message);
+        }
+    }
+
+    private void RefreshRestrictionRules()
+    {
+        try
+        {
+            int cleared = _protection.ClearManualOverrides("Refresh Rules button");
+            RefreshAllData();
+            UpdateDashboard();
+            string msg = L.IsFa
+                ? (cleared > 0
+                    ? $"قوانین Restricted دوباره روی همهٔ ماهی‌ها اعمال شد. {cleared} مورد آزادسازی دستی پاک شد."
+                    : "قوانین Restricted دوباره اعمال شد. هیچ آزادسازی دستی فعال نبود.")
+                : (cleared > 0
+                    ? $"Restriction rules re-applied to every fish. Cleared {cleared} manual un-restrict override(s)."
+                    : "Restriction rules re-applied. There were no manual overrides to clear.");
+            MessageBox.Show(this, msg, L.T("Refresh Rules"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            Logger.Write("RESTRICTED: refresh rules failed: " + ex.Message);
+        }
     }
 
     private void PriceProtectionCheckChanged()
@@ -1011,6 +1154,9 @@ public sealed class MainForm : Form
         _settings.ActionIntervalSeconds = (int)_numActionInterval.Value;
         _settings.ConnectionRecoveryGraceSeconds = (int)_numRecoveryGrace.Value;
         _settings.MaxGameRestarts = (int)_numMaxRestarts.Value;
+        int taskIndex = _cmbCycleTasks.SelectedIndex;
+        _settings.EnableBreed = taskIndex != 2;
+        _settings.EnableMerge = taskIndex != 1;
         _settings.Language = _cmbLanguage.SelectedIndex == 1 ? "fa" : "en";
         _settings.MaxBreedsPerCycle = (int)_numMaxBreeds.Value;
         _settings.MaxMergesPerCycle = (int)_numMaxMerges.Value;
@@ -1026,7 +1172,7 @@ public sealed class MainForm : Form
         _lblSettingsSave.Text = L.F("Settings saved at {0} (price threshold ${1:0.00})", DateTime.Now.ToString("HH:mm:ss"), _settings.PriceLockUsd);
         if (!silent)
         {
-            Logger.Write($"SETTINGS: saved | worker={_settings.WorkerPath} | game={_settings.GameExePath} | port={_settings.WorkerPort} | interval={_settings.MinDelayMinutes}-{_settings.MaxDelayMinutes} min | priceLock=${_settings.PriceLockUsd:0.00} | priceProtection={(_settings.ProtectPriceLocked ? "ON" : "OFF")} | launchSteam={_settings.LaunchGameViaSteam} | closeAfter={_settings.CloseGameAfterCycle} | dryRun={_settings.DryRun} | recoveryGrace={_settings.ConnectionRecoveryGraceSeconds}s | maxRestarts={_settings.MaxGameRestarts} | language={_settings.Language} | factors=[{_settings.DescribeRestrictionFactors()}]");
+            Logger.Write($"SETTINGS: saved | worker={_settings.WorkerPath} | game={_settings.GameExePath} | port={_settings.WorkerPort} | interval={_settings.MinDelayMinutes}-{_settings.MaxDelayMinutes} min | tasks=[breed={(_settings.EnableBreed ? "ON" : "OFF")}, merge={(_settings.EnableMerge ? "ON" : "OFF")}] | priceLock=${_settings.PriceLockUsd:0.00} | priceProtection={(_settings.ProtectPriceLocked ? "ON" : "OFF")} | launchSteam={_settings.LaunchGameViaSteam} | closeAfter={_settings.CloseGameAfterCycle} | dryRun={_settings.DryRun} | recoveryGrace={_settings.ConnectionRecoveryGraceSeconds}s | maxRestarts={_settings.MaxGameRestarts} | language={_settings.Language} | factors=[{_settings.DescribeRestrictionFactors()}]");
             RefreshAllData();
             UpdateDashboard();
         }
@@ -1062,6 +1208,7 @@ public sealed class MainForm : Form
     {
         if (_initializing && !IsHandleCreated) return;
         var fish = _engine.LastFish.ToList();
+        if (fish.Count > 0) _protection.PruneManualOverrides(fish.Select(f => f.id));
         var rows = new List<FishRow>(fish.Count);
         foreach (var f in fish)
         {
@@ -1097,6 +1244,9 @@ public sealed class MainForm : Form
                 else if (f.pl) status = "Placed in tank";
                 else if (f.bc > 0) status = cooldownOk ? "Breed eligible" : "Cooldown";
                 else status = "Merge eligible (bc=0)";
+                if (r.ManualOverride && eligibleBreed) status = "Manually allowed · Breed eligible";
+                else if (r.ManualOverride && eligibleMerge) status = "Manually allowed · Merge eligible";
+                else if (r.ManualOverride) status = "Manually allowed";
             }
 
             rows.Add(new FishRow
@@ -1117,6 +1267,7 @@ public sealed class MainForm : Form
                 Protection = r.Reasons.Count > 0 ? string.Join("; ", r.Reasons) : "",
                 Cooldown = cooldownText,
                 IsRestricted = r.Restricted,
+                IsManualOverride = r.ManualOverride,
                 IsEligibleBreed = eligibleBreed,
                 IsEligibleMerge = eligibleMerge,
                 SearchText = $"{f.id} {f.ShortId} {f.ty} {f.Name} {f.TierName} {f.Grade} {r.ReasonText}".ToLowerInvariant()
@@ -1172,6 +1323,10 @@ public sealed class MainForm : Form
         if (_gridRestricted == null || _gridRestricted.IsDisposed) return;
         var list = _allRows.Where(r => r.IsRestricted).OrderBy(r => r.TierNum).ThenByDescending(r => r.StarNum).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
         _gridRestricted.DataSource = new BindingList<FishRow>(list);
+        if (_lblRestrictionOverrides != null && !_lblRestrictionOverrides.IsDisposed)
+            _lblRestrictionOverrides.Text = L.F("Restricted: {0} fish  ·  manual un-restrict overrides: {1}", list.Count, _protection.ManualOverrideCount);
+        if (_btnUnrestrict != null && !_btnUnrestrict.IsDisposed) _btnUnrestrict.Enabled = list.Count > 0;
+        if (_btnRefreshRestrictions != null && !_btnRefreshRestrictions.IsDisposed) _btnRefreshRestrictions.Enabled = _protection.ManualOverrideCount > 0;
     }
 
     private void RefreshMarketGrid()
@@ -1290,14 +1445,23 @@ public sealed class MainForm : Form
         }
         else if (colName == "Status")
         {
-            if (row.IsRestricted) e.CellStyle!.ForeColor = Color.FromArgb(175, 35, 35);
-            else if (row.IsEligibleBreed || row.IsEligibleMerge) e.CellStyle!.ForeColor = Color.FromArgb(20, 120, 60);
-            else e.CellStyle!.ForeColor = Color.FromArgb(85, 96, 112);
             if (L.IsFa && e.Value is string st)
             {
-                e.Value = L.T(st);
+                string raw = st;
+                if (st.StartsWith("Manually allowed", StringComparison.Ordinal)) st = st.Replace("Manually allowed", "آزادشدهٔ دستی").Replace("Breed eligible", "واجد Breed").Replace("Merge eligible", "واجد Merge");
+                else st = L.T(st);
+                e.Value = st;
                 e.FormattingApplied = true;
+                if (row.IsRestricted) e.CellStyle!.ForeColor = Color.FromArgb(175, 35, 35);
+                else if (row.IsManualOverride) { e.CellStyle!.ForeColor = Color.FromArgb(176, 102, 12); e.CellStyle.Font = new Font("Segoe UI", 9f, FontStyle.Bold); }
+                else if (row.IsEligibleBreed || row.IsEligibleMerge) e.CellStyle!.ForeColor = Color.FromArgb(20, 120, 60);
+                else e.CellStyle!.ForeColor = Color.FromArgb(85, 96, 112);
+                return;
             }
+            if (row.IsRestricted) e.CellStyle!.ForeColor = Color.FromArgb(175, 35, 35);
+            else if (row.IsManualOverride) { e.CellStyle!.ForeColor = Color.FromArgb(176, 102, 12); e.CellStyle.Font = new Font("Segoe UI", 9f, FontStyle.Bold); }
+            else if (row.IsEligibleBreed || row.IsEligibleMerge) e.CellStyle!.ForeColor = Color.FromArgb(20, 120, 60);
+            else e.CellStyle!.ForeColor = Color.FromArgb(85, 96, 112);
         }
         else if (colName == "Tier" && row.TierNum >= 4)
         {
@@ -1342,6 +1506,7 @@ public sealed class MainForm : Form
         _lblPrice.Text = _engine.LastPriceFetchMessage + L.F(" | price protection: {0}", _settings.ProtectPriceLocked ? L.T("ON") : L.T("OFF"));
         _lblLastCycle.Text = L.F("Cycle #{0}: breeds={1}, merges={2}, status={3}", _engine.CycleNumber, _engine.LastCycleBreeds, _engine.LastCycleMerges,
             _engine.CycleInProgress ? L.T("running") : L.T("completed"));
+        _lblTasks.Text = L.T(_settings.CycleTasksLabel());
         _lblDryRun.Text = _settings.DryRun
             ? L.T("DRY-RUN ENABLED — plan review window opens each cycle; no real BREED/MERGE commands are sent.")
             : L.T("LIVE — real BREED/MERGE commands enabled by rules.");

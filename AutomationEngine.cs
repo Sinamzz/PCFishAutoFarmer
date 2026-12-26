@@ -468,7 +468,8 @@ public sealed class AutomationEngine : IDisposable
         StatusChanged?.Invoke();
         Logger.Write($"================ CYCLE #{_cycleNumber} START | {DateTime.Now:yyyy-MM-dd HH:mm:ss} ================");
         Logger.Write($"RESTRICTION FACTORS: {_settings.DescribeRestrictionFactors()} | threshold=${_settings.PriceLockUsd:0.00} | priceProtection={(_settings.ProtectPriceLocked ? "ON" : "OFF")}");
-        Logger.Event("cycle_start", new { cycle = _cycleNumber, at = DateTime.Now.ToString("O"), dryRun = _settings.DryRun, factors = _settings.EnabledRestrictionFactors() });
+        Logger.Write($"CYCLE TASKS: {(_settings.EnableBreed ? "Breed=ON" : "Breed=OFF")} | {(_settings.EnableMerge ? "Merge=ON" : "Merge=OFF")}");
+        Logger.Event("cycle_start", new { cycle = _cycleNumber, at = DateTime.Now.ToString("O"), dryRun = _settings.DryRun, factors = _settings.EnabledRestrictionFactors(), enableBreed = _settings.EnableBreed, enableMerge = _settings.EnableMerge });
 
         var state = await ConnectWithRecoveryAsync(ct).ConfigureAwait(false);
         if (state == null)
@@ -501,14 +502,32 @@ public sealed class AutomationEngine : IDisposable
 
         await WaitForNetworkReadyAsync(ct).ConfigureAwait(false);
 
-        _phase = "Breed";
-        StatusChanged?.Invoke();
-        int breeds = await RunBreedPhaseAsync(ct).ConfigureAwait(false);
+        int breeds = 0;
+        if (_settings.EnableBreed)
+        {
+            _phase = "Breed";
+            StatusChanged?.Invoke();
+            breeds = await RunBreedPhaseAsync(ct).ConfigureAwait(false);
+        }
+        else
+        {
+            Logger.Write("--- BREED PHASE SKIPPED: Breed is disabled in the cycle task selection ---");
+            Logger.Event("breed_skipped", new { cycle = _cycleNumber, reason = "disabled_in_settings" });
+        }
         _lastCycleBreeds = breeds;
 
-        _phase = "Merge";
-        StatusChanged?.Invoke();
-        int merges = await RunMergePhaseAsync(ct).ConfigureAwait(false);
+        int merges = 0;
+        if (_settings.EnableMerge)
+        {
+            _phase = "Merge";
+            StatusChanged?.Invoke();
+            merges = await RunMergePhaseAsync(ct).ConfigureAwait(false);
+        }
+        else
+        {
+            Logger.Write("--- MERGE PHASE SKIPPED: Merge is disabled in the cycle task selection ---");
+            Logger.Event("merge_skipped", new { cycle = _cycleNumber, reason = "disabled_in_settings" });
+        }
         _lastCycleMerges = merges;
 
         if (_settings.DryRun && _currentPlan != null)

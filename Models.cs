@@ -134,6 +134,23 @@ public sealed class AppSettings
     public bool DryRun { get; set; } = false;
     public int HistoryHours { get; set; } = 24;
     public string Language { get; set; } = "en";
+    public bool EnableBreed { get; set; } = true;
+    public bool EnableMerge { get; set; } = true;
+    public List<string> UnrestrictedFishIds { get; set; } = new();
+
+    public bool IsManuallyUnrestricted(string? fishId)
+    {
+        if (string.IsNullOrWhiteSpace(fishId) || UnrestrictedFishIds == null) return false;
+        return UnrestrictedFishIds.Any(x => string.Equals(x, fishId, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public string CycleTasksLabel()
+    {
+        if (EnableBreed && EnableMerge) return "Breed + Merge";
+        if (EnableBreed) return "Breed only";
+        if (EnableMerge) return "Merge only";
+        return "None (both disabled)";
+    }
 
     public IReadOnlyList<string> EnabledRestrictionFactors()
     {
@@ -173,6 +190,11 @@ public sealed class AppSettings
         ConnectionRecoveryGraceSeconds = Math.Clamp(ConnectionRecoveryGraceSeconds, 30, 3600);
         MaxGameRestarts = Math.Clamp(MaxGameRestarts, 1, 20);
         Language = string.Equals(Language, "fa", StringComparison.OrdinalIgnoreCase) ? "fa" : "en";
+        UnrestrictedFishIds = (UnrestrictedFishIds ?? new List<string>())
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Select(x => x.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 }
 
@@ -270,6 +292,7 @@ public sealed class RestrictionInfo
     public bool HardProtected { get; set; }
     public bool PriceProtected { get; set; }
     public bool BasicBlocked { get; set; }
+    public bool ManualOverride { get; set; }
     public List<string> Reasons { get; set; } = new();
     public string ReasonText => string.Join("; ", Reasons);
     public bool CanAutomate => !Restricted && !BasicBlocked;

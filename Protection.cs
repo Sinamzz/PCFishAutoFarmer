@@ -181,7 +181,67 @@ public sealed class ProtectionService
             reasons.Add("Basic fish (cannot be selected)");
         }
         info.Reasons = reasons.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        info.Restricted = info.HardProtected || info.PriceProtected;
+        if (_settings.IsManuallyUnrestricted(f.id) && (info.HardProtected || info.PriceProtected))
+        {
+            info.ManualOverride = true;
+            string original = string.Join("; ", info.Reasons);
+            info.Reasons = new List<string> { "Manually un-restricted by user" + (original.Length > 0 ? $" (overrides: {original})" : "") };
+        }
+        info.Restricted = (info.HardProtected || info.PriceProtected) && !info.ManualOverride;
         return info;
+    }
+
+    public int ManualOverrideCount
+    {
+        get
+        {
+            var ids = _settings.UnrestrictedFishIds;
+            return ids == null ? 0 : ids.Count(x => !string.IsNullOrWhiteSpace(x));
+        }
+    }
+
+    public bool AllowFish(FishDto? f)
+    {
+        if (f == null || string.IsNullOrWhiteSpace(f.id)) return false;
+        _settings.UnrestrictedFishIds ??= new List<string>();
+        if (_settings.UnrestrictedFishIds.Any(x => string.Equals(x, f.id, StringComparison.OrdinalIgnoreCase))) return false;
+        string reasons = string.Join("; ", Evaluate(f, includePrice: true).Reasons);
+        _settings.UnrestrictedFishIds.Add(f.id);
+        _settings.Normalize();
+        SettingsStore.Save(_settings);
+        Logger.Write($"RESTRICTED: manually un-restricted {f.Name} [{f.ty}] {f.TierName} {f.Grade}★ id={f.id} | was: {reasons}");
+        Logger.Event("manual_unrestrict", new { id = f.id, type = f.ty, tier = f.Tier, stars = f.Grade, was = reasons });
+        Changed?.Invoke();
+        return true;
+    }
+
+    public int PruneManualOverrides(IEnumerable<string> presentIds)
+    {
+        if (_settings.UnrestrictedFishIds == null || _settings.UnrestrictedFishIds.Count == 0) return 0;
+        var set = new HashSet<string>(presentIds.Where(x => !string.IsNullOrWhiteSpace(x)), StringComparer.OrdinalIgnoreCase);
+        int removed = _settings.UnrestrictedFishIds.RemoveAll(id => !set.Contains(id));
+        if (removed > 0)
+        {
+            SettingsStore.Save(_settings);
+            Logger.Write($"RESTRICTED: removed {removed} manual un-restrict override(s) for fish that are no longer in the inventory.");
+        }
+        return removed;
+    }
+
+    public int ClearManualOverrides(string reason)
+    {
+        int n = ManualOverrideCount;
+        if (n == 0)
+        {
+            Logger.Write($"RESTRICTIONS REFRESH ({reason}): no manual overrides to clear; all restriction rules already applied.");
+            Changed?.Invoke();
+            return 0;
+        }
+        _settings.UnrestrictedFishIds.Clear();
+        SettingsStore.Save(_settings);
+        Logger.Write($"RESTRICTIONS REFRESH ({reason}): cleared {n} manual override(s); re-applied all restriction rules to every fish.");
+        Logger.Event("restrictions_refresh", new { reason, cleared = n });
+        Changed?.Invoke();
+        return n;
     }
 }

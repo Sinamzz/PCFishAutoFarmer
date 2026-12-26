@@ -327,6 +327,36 @@ public static class L
         ["Not recorded in history"] = "در تاریخچه ثبت نشده",
         ["No consumed fish recorded"] = "ماهی مصرف‌شده‌ای ثبت نشده",
         ["No result fish recorded"] = "ماهی نتیجه‌ای ثبت نشده",
-        ["Merged: "] = "Merge شده: "
+        ["Merged: "] = "Merge شده: ",
+
+        ["Cycle tasks:"] = "تسک‌های سایکل:",
+        ["Breed + Merge"] = "Breed + Merge",
+        ["Breed only"] = "فقط Breed",
+        ["Merge only"] = "فقط Merge",
+        ["None (both disabled)"] = "هیچ‌کدام (هر دو خاموش)",
+        ["Tasks to run each cycle:"] = "تسک‌هایی که در هر سایکل اجرا شوند:",
+        ["Breed + Merge (both)"] = "Breed + Merge (هر دو)",
+        ["About"] = "درباره",
+        ["GitHub: @Sinamzz"] = "گیت‌هاب: @Sinamzz",
+        ["About PCFish Auto Farmer"] = "دربارهٔ PCFish Auto Farmer",
+        ["Version {0}"] = "نسخه {0}",
+        ["Windows desktop companion for PC FISH: Taskbar Aquarium — automated breeding and merging cycles, Steam Community Market USD price locks, seasonal watchlist and protected Restricted inventory."] = "همراه دسکتاپ ویندوزی برای PC FISH: Taskbar Aquarium — سایکل‌های خودکار Breed و Merge، قفل قیمت USD بازار Steam، واچ‌لیست فصلی و موجودی Restricted محافظت‌شده.",
+        ["Developer"] = "توسعه‌دهنده",
+        ["Open GitHub Profile"] = "باز کردن پروفایل گیت‌هاب",
+        ["Open Repository"] = "باز کردن مخزن پروژه",
+        ["Close"] = "بستن",
+        ["Unofficial community tool. Not affiliated with Steam, Valve or the PC FISH developers. All game names and trademarks belong to their owners."] = "ابزار غیررسمی و اجتماعی. وابسته به Steam، Valve یا سازندگان PC FISH نیست. همهٔ نام‌ها و علائم تجاری متعلق به صاحبانشان است.",
+
+        ["AUTOMATION NEVER TOUCHES RESTRICTED FISH."] = "اجرای خودکار هرگز به ماهی‌های Restricted دست نمی‌زند.",
+        ["Protected by the restriction factors enabled in Settings (defaults: Legendary, Mythic, 5★, seasonal fish, Season 3 recipe fish, price-locked fish above $1.00)."] = "بر اساس عوامل Restricted فعال در Settings (پیش‌فرض: Legendary، Mythic، 5★، ماهی فصلی، ماهی رسپی Season 3، ماهی Price-locked بالای $1.00).",
+        ["Select a fish and click 'Un-restrict Selected' to allow that single fish, or 'Refresh Rules' to re-apply every rule and re-restrict everything."] = "یک ماهی انتخاب کن و برای آزاد کردن همان ماهی 'Un-restrict Selected' را بزن، یا برای اعمال دوبارهٔ همهٔ قوانین روی همهٔ ماهی‌ها 'Refresh Rules' را بزن.",
+        ["Un-restrict Selected"] = "آزاد کردن انتخاب‌شده",
+        ["Refresh Rules"] = "اعمال دوبارهٔ قوانین",
+        ["Restricted: {0} fish  ·  manual un-restrict overrides: {1}"] = "Restricted: {0} ماهی  ·  آزادسازی دستی: {1}",
+        ["Manually allowed"] = "آزادشدهٔ دستی",
+        ["Select a restricted fish in the list first."] = "اول یک ماهی Restricted را از لیست انتخاب کن.",
+        ["Un-restrict fish"] = "آزاد کردن ماهی",
+        ["This fish is no longer in the current inventory snapshot."] = "این ماهی دیگر در آخرین موجودی خوانده‌شده نیست.",
+        ["Un-restrict selected fish"] = "آزاد کردن ماهی انتخاب‌شده"
     };
 }

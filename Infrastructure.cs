@@ -108,6 +108,28 @@ public static class AppPaths
     }
 }
 
+public static class AppInfo
+{
+    public const string AuthorName = "Sina";
+    public const string GitHubHandle = "Sinamzz";
+    public const string ProfileUrl = "https://github.com/Sinamzz";
+    public const string RepoUrl = "https://github.com/Sinamzz/PCFishAutoFarmer";
+
+    public static string Version
+    {
+        get
+        {
+            try
+            {
+                var v = typeof(AppInfo).Assembly.GetName().Version;
+                if (v != null) return $"{v.Major}.{v.Minor}.{v.Build}";
+            }
+            catch { }
+            return "1.0.0";
+        }
+    }
+}
+
 public static class AppIcon
 {
     private static Icon? _cached;
