@@ -33,6 +33,9 @@ Nothing is a black box: every rule is explicit, every decision is written to a t
 | **Merge phase second** | Merges only complete groups of **10 fish** that share tier and stars and where **every fish has `BreedCount = 0`**. |
 | **Protection rules** | Legendary, Mythic, 5★, seasonal fish, seasonal recipe fish and price-locked fish are never touched while their factor is enabled (defaults: all on except legacy S1/S2 recipe seasons). |
 | **Configurable restriction factors** | Pick exactly what goes to Restricted Inventory from **Settings → Restriction Factors**. Every toggle is instant except price protection for **$1+** fish, which asks for confirmation before it can be turned off. |
+| **Manual un-restrict & Refresh Rules** | In **Restricted Inventory**, select any fish and click **Un-restrict Selected** to take that single fish out of Restricted so normal rules apply to it. **Refresh Rules** re-applies every restriction rule to the whole inventory and re-restricts everything (clearing manual overrides). |
+| **Cycle task selection** | **Settings → Tasks to run each cycle** lets you run **Breed + Merge (both)**, **Breed only**, or **Merge only**. Disabled phases are skipped completely in every cycle (and left out of Dry-Run plans). |
+| **GitHub profile & About** | The developer's GitHub profile (**github.com/Sinamzz**) is linked right on the **Dashboard** and inside the new **About** window (header button), with buttons to open the profile and the project repository. |
 | **Steam market sync** | Fetches the full 240-item PC FISH market in one session in **USD**, saves it locally and locks every item above the price threshold (default **$1.00**). |
 | **Live English logs** | Human-readable activity log, structured event feed and per-action history, visible live inside the app. |
 | **Seven-tab GUI** | Dashboard, Inventory, Restricted Inventory, Seasonal Watchlist, Steam Market Prices, Logs and Settings. |
@@ -58,6 +61,11 @@ Nothing is a black box: every rule is explicit, every decision is written to a t
   <img src="docs/screenshots/market.png" alt="Steam Market Prices tab" width="49%">
   <img src="docs/screenshots/restricted.png" alt="Restricted Inventory tab" width="49%">
 </div>
+
+<p align="center">
+  <img src="docs/screenshots/about.png" alt="About dialog with GitHub profile and repository links" width="52%">
+</p>
+<p align="center"><sub><b>About</b> (header button): version, developer GitHub profile link and project repository. The GitHub link is also on the Dashboard.</sub></p>
 
 <p align="center">
   <img src="docs/screenshots/dry-run-plan.png" alt="Dry-Run Plan Review window" width="72%">
@@ -240,13 +248,52 @@ Fresh fetches override the cache and are always available manually. A failed fet
 
 | Tab | What it shows |
 |---|---|
-| **Dashboard** | Scheduler status, current phase, connection details, cycle counter, next run time, hearts, inventory summary, price-lock summary, last cycle results, safety mode and the full rule summary. |
+| **Dashboard** | Scheduler status, current phase, connection details, cycle counter, next run time, hearts, inventory summary, price-lock summary, last cycle results, **cycle tasks**, safety mode, the full rule summary and a clickable **GitHub: @Sinamzz** profile link. |
 | **Inventory** | Full inventory grid with search and filters (all fish, breed-eligible, merge-eligible, restricted, `BreedCount > 0`, `BreedCount = 0`, cooldown), market price, protection reasons, cooldown time and a detail strip for the selected fish. |
-| **Restricted Inventory** | Read-only list of every fish the automation will never touch, with the reasons spelled out. |
+| **Restricted Inventory** | Lists every fish the automation will never touch with the reasons spelled out. Buttons: **Un-restrict Selected** (manually allows the selected fish) and **Refresh Rules** (clears all manual overrides and re-applies all restriction rules to everything), plus a live count of restricted fish and manual overrides. |
 | **Seasonal Watchlist** | All seasonal fish and recipe data for Seasons 1–3: target, tier, season, role and purpose, plus a recipe reference panel (11 recipes, 46 watch types). |
 | **Steam Market Prices** | The full saved quote table (type, species, stars, USD price, lock flag, Steam price text, market hash name), fetch status and the manual fetch button. |
 | **Logs (English)** | Live log view with the **History** controls (hours box, range history button, **All History**), open log folder, open log file and clear view. The log text itself always stays English. |
-| **Settings** | Every path, port, threshold, delay, retry count, language selector, recovery watchdog options, restriction-factor toggle, price-lock confirmation and the Dry-Run switch. |
+| **Settings** | Every path, port, threshold, delay, retry count, language selector, cycle-task selector, recovery watchdog options, restriction-factor toggle, price-lock confirmation and the Dry-Run switch. |
+
+---
+
+## Cycle tasks: Breed, Merge, or both
+
+**Settings → Scheduling & Safety → Tasks to run each cycle** selects which phases execute in every cycle:
+
+| Option | Breed phase | Merge phase |
+|---|---|---|
+| **Breed + Merge (both)** *(default)* | Runs | Runs after Breed |
+| **Breed only** | Runs | **Skipped** — logged as `--- MERGE PHASE SKIPPED: Merge is disabled in the cycle task selection ---` |
+| **Merge only** | **Skipped** — logged as `--- BREED PHASE SKIPPED: Breed is disabled in the cycle task selection ---` | Runs |
+
+- The current selection is stored as `EnableBreed` and `EnableMerge` in `PCFishAutoFarmer.settings.json` and shown on the Dashboard as **Cycle tasks**.
+- Each cycle logs `CYCLE TASKS: Breed=ON/OFF | Merge=ON/OFF` and the `cycle_start` event records both flags.
+- A disabled phase is not run at all, does not appear in **Dry-Run Plan Review** plans, and adds nothing to the cycle's breed/merge totals.
+- Example: choose **Merge only** to focus on clearing complete groups of 10 without spending hearts, or **Breed only** to only raise fish.
+
+---
+
+## Manual un-restrict and Refresh Rules
+
+**Restricted Inventory** is no longer strictly read-only:
+
+- Select a fish in the list and click **Un-restrict Selected** (blue button). After a confirmation dialog the fish is added to `UnrestrictedFishIds` in the settings file and leaves Restricted Inventory.
+  - Its restriction reasons are kept on record: the Inventory grid shows it in orange with a status such as `Manually allowed · Breed eligible` / `Manually allowed · Merge eligible`, and the Protection column shows `Manually un-restricted by user (overrides: ...)`.
+  - From then on the fish follows the normal automation rules: Breeding if it has the same tier + stars partner and `BreedCount > 0`, or Merging if complete groups of 10 same-tier + same-star fish with `BreedCount = 0` exist. Basic fish are still never automated.
+  - Every manual un-restrict logs `RESTRICTED: manually un-restricted ... | was: ...`.
+- Click **Refresh Rules** (red button) to clear **all** manual un-restrict overrides and re-apply every restriction rule from Settings to the whole inventory. A message reports how many overrides were cleared; everything matching the rules is Restricted again.
+- The bar also shows `Restricted: N fish · manual un-restrict overrides: M`.
+- Overrides are stored per fish instance (`id`), not per species, so un-restricting one fish never allows another fish of the same species. If an overridden fish leaves the inventory (sold/merged), its stale override is pruned automatically.
+
+---
+
+## GitHub profile & About
+
+- The **Dashboard** shows a clickable **GitHub: @Sinamzz** link in the top-right corner of the card.
+- The header has an **About** button that opens an About window with the app icon and version, the developer profile link (**github.com/Sinamzz**), the project repository link (**github.com/Sinamzz/PCFishAutoFarmer**), and buttons to open each in the browser.
+- The same links are localized when the UI is in Persian.
 
 ---
 
@@ -365,7 +412,10 @@ All settings live in `PCFishAutoFarmer.settings.json` next to the executable and
 | `MaxActionsPerCycle` | `60` | Overall action cap per cycle |
 | `DryRun` | `false` | Build a plan only and open the Dry-Run Plan Review window each cycle; never send `BREED` or `MERGE` |
 | `HistoryHours` | `24` | Default hour range used by the History button in the Logs tab (1–8760) |
-| `Language` | `"en"` | Interface language: `"en"` (English) or `"fa"` (فارسی, RTL) — applied immediately after saving |
+| `Language` | `"en"` | Interface language: `"en"` (English) or `"fa"` (فارسی, RTL) - applied immediately after saving |
+| `EnableBreed` | `true` | Run the Breed phase in each cycle (false when **Merge only** is selected) |
+| `EnableMerge` | `true` | Run the Merge phase in each cycle (false when **Breed only** is selected) |
+| `UnrestrictedFishIds` | `[]` | Fish instance ids manually un-restricted with **Un-restrict Selected**; cleared by **Refresh Rules** |
 
 ### Skip Wait & Run, Start Auto and app relaunch
 
@@ -442,6 +492,7 @@ The build output appears in `bin\Release\net7.0-windows\` and the publish output
 | `AutomationEngine.cs` | Scheduler, retries, breed/merge phases, dry-run plan collection, verification, logging |
 | `MainForm.cs` | Seven-tab WinForms interface (English / Persian RTL, notification banner, live UI rebuild on language change) |
 | `Localization.cs` | English → Persian dictionary, control-tree localizer and log/format string helpers |
+| `AboutDialog.cs` | About window with app version, GitHub profile and repository links |
 | `PlanReviewDialog.cs` | Dry-Run plan review window (Approve / Reject) |
 | `HistoryModels.cs` | Breed/merge history parser (any hour range or all history) and per-entry seen-state persistence |
 | `HistoryViewerForm.cs` | History window (action cards, in-place Details, seen/unseen styling, fish icons) |
@@ -504,6 +555,15 @@ Yes. Every cycle starts by sending a fresh `STATE` request to the game before pl
 **What if I close the Dry-Run Plan Review window without pressing a button?**
 Closing the window is treated as **Reject** and logged that way; the cycle ends and the scheduler moves on to the next scheduled cycle. `Enter` approves and `Esc` rejects.
 
+**Can I run only Breed or only Merge in a cycle?**
+Yes. Open **Settings → Scheduling & Safety → Tasks to run each cycle** and choose **Breed + Merge (both)**, **Breed only**, or **Merge only**, then **Save Settings**. The disabled phase is skipped completely in every cycle (logged as `BREED PHASE SKIPPED` / `MERGE PHASE SKIPPED`), does not appear in Dry-Run plans, and the Dashboard shows the current selection under **Cycle tasks**.
+
+**How do I take one fish out of Restricted Inventory? What does Refresh Rules do?**
+In **Restricted Inventory**, select the fish and click **Un-restrict Selected**, then confirm. The fish is stored by its instance id in `UnrestrictedFishIds` and leaves Restricted Inventory; it then follows the normal Breed/Merge rules (shown in orange as `Manually allowed · ...` in the Inventory grid). **Refresh Rules** clears every manual override and re-applies all restriction factors from Settings to the whole inventory, putting everything back to Restricted where the rules say so. Un-restricting applies to that single fish only, not its whole species.
+
+**Where is the developer's GitHub profile in the app?**
+On the **Dashboard** card (top-right **GitHub: @Sinamzz** link) and inside the **About** window opened from the header button, which also links the project repository.
+
 ---
 
 ## Disclaimer
@@ -515,3 +575,5 @@ This is an unofficial, community-made companion tool. It is not affiliated with,
 ## License
 
 Released under the [MIT License](LICENSE).
+
+Developed by **Sina** — GitHub: [@Sinamzz](https://github.com/Sinamzz) · Repository: [Sinamzz/PCFishAutoFarmer](https://github.com/Sinamzz/PCFishAutoFarmer)
