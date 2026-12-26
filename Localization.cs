@@ -344,6 +344,8 @@ public static class L
         ["Developer"] = "توسعه‌دهنده",
         ["Open GitHub Profile"] = "باز کردن پروفایل گیت‌هاب",
         ["Open Repository"] = "باز کردن مخزن پروژه",
+        ["Star on GitHub"] = "ستاره دادن به ریپو در گیت‌هاب",
+        ["Fork on GitHub"] = "فورک کردن ریپو در گیت‌هاب",
         ["Close"] = "بستن",
         ["Unofficial community tool. Not affiliated with Steam, Valve or the PC FISH developers. All game names and trademarks belong to their owners."] = "ابزار غیررسمی و اجتماعی. وابسته به Steam، Valve یا سازندگان PC FISH نیست. همهٔ نام‌ها و علائم تجاری متعلق به صاحبانشان است.",
 

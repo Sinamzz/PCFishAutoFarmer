@@ -23,11 +23,13 @@ public static class AppPaths
         for (int i = 0; i < 6; i++)
         {
             candidates.Add(Path.Combine(dir, "PCFishFrida.exe"));
+            candidates.Add(Path.Combine(dir, "helper", "PCFishFrida.exe"));
             var parent = Directory.GetParent(dir);
             if (parent == null) break;
             dir = parent.FullName;
         }
         candidates.Add(Path.Combine(Directory.GetCurrentDirectory(), "PCFishFrida.exe"));
+        candidates.Add(Path.Combine(Directory.GetCurrentDirectory(), "helper", "PCFishFrida.exe"));
         foreach (var c in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (File.Exists(c)) return c;
@@ -114,6 +116,8 @@ public static class AppInfo
     public const string GitHubHandle = "Sinamzz";
     public const string ProfileUrl = "https://github.com/Sinamzz";
     public const string RepoUrl = "https://github.com/Sinamzz/PCFishAutoFarmer";
+    public const string StarUrl = RepoUrl;
+    public const string ForkUrl = RepoUrl + "/fork";
 
     public static string Version
     {

@@ -15,7 +15,7 @@ public sealed class AboutDialog : Form
         MaximizeBox = false;
         MinimizeBox = false;
         ShowInTaskbar = false;
-        ClientSize = new Size(560, 460);
+        ClientSize = new Size(560, 500);
         BackColor = Color.FromArgb(245, 247, 251);
         Font = new Font("Segoe UI", 9.5f);
 
@@ -126,6 +126,38 @@ public sealed class AboutDialog : Form
         btnRepo.Click += (_, _) => OpenUrl(AppInfo.RepoUrl);
         Controls.Add(btnProfile);
         Controls.Add(btnRepo);
+        y += 42;
+
+        var btnStar = new Button
+        {
+            Text = L.T("Star on GitHub"),
+            Location = new Point(26, y),
+            Size = new Size(170, 32),
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(214, 150, 20),
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+            UseVisualStyleBackColor = false
+        };
+        btnStar.FlatAppearance.BorderSize = 0;
+        btnStar.Click += (_, _) => OpenUrl(AppInfo.StarUrl);
+        var btnFork = new Button
+        {
+            Text = L.T("Fork on GitHub"),
+            Location = new Point(206, y),
+            Size = new Size(150, 32),
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(84, 96, 118),
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+            UseVisualStyleBackColor = false
+        };
+        btnFork.FlatAppearance.BorderSize = 0;
+        btnFork.Click += (_, _) => OpenUrl(AppInfo.ForkUrl);
+        Controls.Add(btnStar);
+        Controls.Add(btnFork);
         y += 46;
 
         var linkText = new Label

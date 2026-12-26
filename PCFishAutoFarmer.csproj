@@ -17,4 +17,12 @@
     <Authors>Sina</Authors>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Content Include="helper\PCFishFrida.exe">
+      <Link>PCFishFrida.exe</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
 </Project>
