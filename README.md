@@ -35,7 +35,8 @@ Nothing is a black box: every rule is explicit, every decision is written to a t
 | **Configurable restriction factors** | Pick exactly what goes to Restricted Inventory from **Settings → Restriction Factors**. Every toggle is instant except price protection for **$1+** fish, which asks for confirmation before it can be turned off. |
 | **Manual un-restrict & Refresh Rules** | In **Restricted Inventory**, select any fish and click **Un-restrict Selected** to take that single fish out of Restricted so normal rules apply to it. **Refresh Rules** re-applies every restriction rule to the whole inventory and re-restricts everything (clearing manual overrides). |
 | **Cycle task selection** | **Settings → Tasks to run each cycle** lets you run **Breed + Merge (both)**, **Breed only**, or **Merge only**. Disabled phases are skipped completely in every cycle (and left out of Dry-Run plans). |
-| **GitHub profile & About** | The developer's GitHub profile (**github.com/Sinamzz**) is linked right on the **Dashboard** and inside the new **About** window (header button), with buttons to open the profile and the project repository. |
+| **GitHub profile & About** | The developer's GitHub profile (**github.com/Sinamzz**) is linked right on the **Dashboard** and inside the **About** window (header button), with buttons to open the profile, the project repository, **Star on GitHub** and **Fork on GitHub**. |
+| **Batteries included** | The **PCFishFrida.exe** helper is bundled with the repository (`helper/PCFishFrida.exe`) and copied next to `PCFishAutoFarmer.exe` by the build, publish script and release zips. No separate helper download is needed — only the game itself on Steam. |
 | **Steam market sync** | Fetches the full 240-item PC FISH market in one session in **USD**, saves it locally and locks every item above the price threshold (default **$1.00**). |
 | **Live English logs** | Human-readable activity log, structured event feed and per-action history, visible live inside the app. |
 | **Seven-tab GUI** | Dashboard, Inventory, Restricted Inventory, Seasonal Watchlist, Steam Market Prices, Logs and Settings. |
@@ -292,8 +293,12 @@ Fresh fetches override the cache and are always available manually. A failed fet
 ## GitHub profile & About
 
 - The **Dashboard** shows a clickable **GitHub: @Sinamzz** link in the top-right corner of the card.
-- The header has an **About** button that opens an About window with the app icon and version, the developer profile link (**github.com/Sinamzz**), the project repository link (**github.com/Sinamzz/PCFishAutoFarmer**), and buttons to open each in the browser.
-- The same links are localized when the UI is in Persian.
+- The header has an **About** button that opens an About window with the app icon and version, the developer profile link (**github.com/Sinamzz**), the project repository link (**github.com/Sinamzz/PCFishAutoFarmer**), and four action buttons:
+  - **Open GitHub Profile** → opens `github.com/Sinamzz`
+  - **Open Repository** → opens `github.com/Sinamzz/PCFishAutoFarmer`
+  - **Star on GitHub** → opens the repository page so you can star it
+  - **Fork on GitHub** → opens `github.com/Sinamzz/PCFishAutoFarmer/fork`
+- All texts and buttons are localized when the UI is in Persian.
 
 ---
 
@@ -351,18 +356,22 @@ Open **Settings → Language** and choose **English** or **فارسی**, then cl
 
 - **Windows 10 or 11**
 - **PC FISH: Taskbar Aquarium** installed and owned on Steam (app ID `4842670`)
-- **PCFishFrida.exe** helper executable on the machine. It is a separate runtime component that is **not bundled** with the repository or the release; point the app to it in **Settings → PCFishFrida.exe path**.
-- If you run the framework-dependent build: **.NET 7 Desktop Runtime**. The pre-built release asset is self-contained and needs no runtime installation.
+- **Nothing else to download:** the **PCFishFrida.exe** helper is included in the repository (`helper/PCFishFrida.exe`) and in every release zip, and is copied next to `PCFishAutoFarmer.exe`. The app finds it automatically.
+- If you run the framework-dependent build: **.NET 7 Desktop Runtime**. The pre-built self-contained release asset needs no runtime installation.
 
 ### Run a release build
 
-1. Download the latest `PCFishAutoFarmer-v*-win-x64.zip` from the [Releases](https://github.com/Sinamzz/PCFishAutoFarmer/releases) page and extract it anywhere writable. (A small framework-dependent `*-framework-dependent.zip` is also attached for PCs that already have the .NET 7 Desktop Runtime.)
-2. Start `PCFishAutoFarmer.exe`.
-3. Open **Settings** and confirm or browse the **PCFishFrida.exe path** (and optionally the `PCFish.exe` path, which is auto-detected from your Steam library folders).
+1. Download the latest `PCFishAutoFarmer-v*-win-x64.zip` from the [Releases](https://github.com/Sinamzz/PCFishAutoFarmer/releases) page and extract it anywhere writable. The zip already contains `PCFishAutoFarmer.exe` **and** `PCFishFrida.exe` — no separate download is needed. (A `*-framework-dependent.zip` is also attached for PCs that already have the .NET 7 Desktop Runtime.)
+2. Start `PCFishAutoFarmer.exe`. The helper path is auto-detected next to the app; `PCFish.exe` is auto-detected from your Steam library folders.
+3. Optionally open **Settings** only if your game/Steam is in a custom path (the **PCFishFrida.exe path** and **PCFish.exe path** fields are pre-filled automatically).
 4. Leave **Dry-Run** checked for the first run: each cycle then opens the **Dry-Run Plan Review** window so you can inspect the plan and approve or reject it without any commands being sent.
 5. Click **Save Settings**, then use **Start Auto**, **Skip Wait & Run**, or simply let the startup cycle run.
 
 On first launch the app writes its settings, price cache, seasonal watchlist and logs next to `PCFishAutoFarmer.exe`.
+
+### Run from source
+
+Clone the repo and build or publish as shown in [Build from source](#build-from-source). The project file includes `helper/PCFishFrida.exe` as content, so `dotnet build` and `dotnet publish` copy `PCFishFrida.exe` next to the built `PCFishAutoFarmer.exe` automatically. `scripts/build-release.ps1` also includes it in the release folder and zip. Running the app straight from Visual Studio or `bin\Release\net7.0-windows\` therefore works without any extra downloads.
 
 ### A safe first run
 
@@ -498,6 +507,7 @@ The build output appears in `bin\Release\net7.0-windows\` and the publish output
 | `HistoryViewerForm.cs` | History window (action cards, in-place Details, seen/unseen styling, fish icons) |
 | `FishIconFactory.cs` | Procedural fish icons and tier rings used by the history window |
 | `app.ico` | Multi-size application icon (16–256 px, hand-drawn fish mark) embedded in the EXE and windows |
+| `helper/PCFishFrida.exe` | Bundled Frida helper (worker) shipped with the repo and release; copied next to `PCFishAutoFarmer.exe` by build/publish |
 | `SelfTest.cs` | Command-line self-test modes |
 
 ---
@@ -562,7 +572,10 @@ Yes. Open **Settings → Scheduling & Safety → Tasks to run each cycle** and c
 In **Restricted Inventory**, select the fish and click **Un-restrict Selected**, then confirm. The fish is stored by its instance id in `UnrestrictedFishIds` and leaves Restricted Inventory; it then follows the normal Breed/Merge rules (shown in orange as `Manually allowed · ...` in the Inventory grid). **Refresh Rules** clears every manual override and re-applies all restriction factors from Settings to the whole inventory, putting everything back to Restricted where the rules say so. Un-restricting applies to that single fish only, not its whole species.
 
 **Where is the developer's GitHub profile in the app?**
-On the **Dashboard** card (top-right **GitHub: @Sinamzz** link) and inside the **About** window opened from the header button, which also links the project repository.
+On the **Dashboard** card (top-right **GitHub: @Sinamzz** link) and inside the **About** window opened from the header button, which also links the project repository and has **Star on GitHub** and **Fork on GitHub** buttons.
+
+**Do I need to download PCFishFrida.exe separately?**
+No. `PCFishFrida.exe` is bundled in the repository at `helper/PCFishFrida.exe` and included in every release zip next to `PCFishAutoFarmer.exe`. The project file copies it to the build and publish output automatically, and the app picks the helper next to itself. The only external prerequisite is the PC FISH game installed through Steam (and .NET 7 Desktop Runtime only if you choose the framework-dependent build).
 
 ---
 
